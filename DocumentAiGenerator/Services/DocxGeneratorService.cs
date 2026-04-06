@@ -356,6 +356,14 @@ namespace DocumentAiGenerator.Services
             }
         }
 
+        // Well-known Arabic procedure sub-field names that indicate the title
+        private static readonly string[] ProcedureTitleKeys =
+            ["اسم الإجراء", "procedure_name", "الاسم", "name", "العنوان", "title"];
+
+        // Sub-fields that are the title — skip them as separate headings
+        private static readonly HashSet<string> ProcedureSkipKeys =
+            new(ProcedureTitleKeys, StringComparer.OrdinalIgnoreCase);
+
         /// <summary>
         /// Render procedure card instances as Heading2 sub-sections, each with nested content.
         /// </summary>
@@ -367,40 +375,46 @@ namespace DocumentAiGenerator.Services
                 index++;
                 if (instance.ValueKind != JsonValueKind.Object) continue;
 
-                // Find procedure title (first scalar string property)
+                // Find procedure title — prefer "اسم الإجراء" key, then first short text
                 string title = $"إجراء {index}";
-                foreach (var prop in instance.EnumerateObject())
+                foreach (var titleKey in ProcedureTitleKeys)
                 {
-                    if (prop.Value.ValueKind == JsonValueKind.String)
+                    if (instance.TryGetProperty(titleKey, out var tv) && tv.ValueKind == JsonValueKind.String)
                     {
-                        var val = prop.Value.GetString()?.Trim() ?? "";
-                        if (!string.IsNullOrEmpty(val) && !val.StartsWith('[') && !val.StartsWith('{'))
-                        {
-                            title = val;
-                            break;
-                        }
+                        var val = tv.GetString()?.Trim() ?? "";
+                        if (!string.IsNullOrEmpty(val)) { title = val; break; }
                     }
                 }
 
                 // Heading2: procedure title
                 var heading = section.AddParagraph();
                 heading.ApplyStyle(BuiltinStyle.Heading2);
-                heading.AppendText($"إجراء العمل: {title}");
+                heading.AppendText($"إجراء ({index}): {title}");
 
-                // Render each sub-field
+                // Render each sub-field (skip the title field itself)
                 foreach (var prop in instance.EnumerateObject())
                 {
+                    if (ProcedureSkipKeys.Contains(prop.Name)) continue;
+
                     var propName = prop.Name;
                     var propVal = prop.Value.ValueKind == JsonValueKind.String
                         ? prop.Value.GetString() ?? ""
-                        : prop.Value.ToString();
+                        : prop.Value.GetRawText();
 
-                    if (string.IsNullOrWhiteSpace(propVal)) continue;
+                    if (string.IsNullOrWhiteSpace(propVal) || propVal == "null") continue;
 
-                    // Sub-heading (Heading3)
+                    // Sub-heading (Heading3) for all sub-fields except workflow diagram
+                    var isMermaid = IsMermaidContent(propVal);
+
                     var subHeading = section.AddParagraph();
                     subHeading.ApplyStyle(BuiltinStyle.Heading3);
                     subHeading.AppendText(propName);
+
+                    if (isMermaid)
+                    {
+                        AppendMermaidBlock(section, propVal);
+                        continue;
+                    }
 
                     // Try to parse sub-value as JSON for nested rendering
                     var trimmedVal = propVal.Trim();
@@ -428,29 +442,51 @@ namespace DocumentAiGenerator.Services
                         catch { /* not JSON, render as text */ }
                     }
 
-                    // Mermaid diagram → render as styled code block
-                    if (trimmedVal.StartsWith("flowchart ") || trimmedVal.StartsWith("graph ") ||
-                        trimmedVal.StartsWith("sequenceDiagram") || trimmedVal.StartsWith("stateDiagram"))
+                    // Plain text (possibly multi-line)
+                    foreach (var line in propVal.Split('\n'))
                     {
-                        var note = section.AddParagraph();
-                        var noteRun = note.AppendText("⬇ مخطط سير العمل (Mermaid) — يمكن عرضه في mermaid.live");
-                        noteRun.CharacterFormat.Italic = true;
-                        noteRun.CharacterFormat.FontSize = 9;
-
-                        foreach (var line in propVal.Split('\n'))
-                        {
-                            var codePara = section.AddParagraph();
-                            var codeRun = codePara.AppendText(line);
-                            codeRun.CharacterFormat.FontName = "Consolas";
-                            codeRun.CharacterFormat.FontSize = 9;
-                        }
-                        continue;
+                        var lineTrimmed = line.Trim();
+                        if (string.IsNullOrEmpty(lineTrimmed)) continue;
+                        var para = section.AddParagraph();
+                        para.AppendText(lineTrimmed);
                     }
-
-                    // Plain text
-                    var para = section.AddParagraph();
-                    para.AppendText(propVal);
                 }
+
+                // Visual separator between procedures
+                section.AddParagraph();
+            }
+        }
+
+        private static bool IsMermaidContent(string text)
+        {
+            var t = text.Trim();
+            return t.StartsWith("flowchart ") || t.StartsWith("graph ") ||
+                   t.StartsWith("sequenceDiagram") || t.StartsWith("stateDiagram") ||
+                   t.Contains("flowchart TD") || t.Contains("flowchart LR");
+        }
+
+        private static void AppendMermaidBlock(WSection section, string mermaidCode)
+        {
+            // Note line
+            var notePara = section.AddParagraph();
+            var noteRun = notePara.AppendText("[ مخطط سير العمل — Mermaid Diagram ]");
+            noteRun.CharacterFormat.Italic = true;
+            noteRun.CharacterFormat.Bold = true;
+            noteRun.CharacterFormat.FontSize = 10;
+
+            var hintPara = section.AddParagraph();
+            var hintRun = hintPara.AppendText("للعرض المرئي: افتح mermaid.live والصق الكود أدناه");
+            hintRun.CharacterFormat.Italic = true;
+            hintRun.CharacterFormat.FontSize = 9;
+            hintRun.CharacterFormat.TextColor = Syncfusion.Drawing.Color.FromArgb(100, 116, 139);
+
+            // Code block (each line as monospace paragraph)
+            foreach (var line in mermaidCode.TrimStart().Split('\n'))
+            {
+                var codePara = section.AddParagraph();
+                var codeRun = codePara.AppendText(line.TrimEnd());
+                codeRun.CharacterFormat.FontName = "Courier New";
+                codeRun.CharacterFormat.FontSize = 8;
             }
         }
 

@@ -705,53 +705,73 @@ class DocumentGeneratorApp {
     }
 
     async startDocumentCreation() {
-        // If user selected a template from the dropdown on the screen, apply it first
-        const ndTemplateId = parseInt($('#ndTemplateSelect').val());
-        if (ndTemplateId && (!this.selectedTemplate || this.selectedTemplate.id !== ndTemplateId)) {
-            await this.selectTemplate(ndTemplateId);
-        }
-
-        // Read from new document screen inputs (primary) or modal inputs (fallback)
-        const projectName = ($('#ndProjectNameInput').val() || $('#projectNameInput').val() || '').trim();
-        const brief = ($('#ndBriefInput').val() || $('#projectBriefInput').val() || '').trim();
-
-        if (!this.selectedTemplate) {
-            this.showError('يرجى اختيار نوع الوثيقة');
-            $('#ndTemplateSelect').focus();
-            return;
-        }
-
-        if (!projectName) {
-            this.showError('يرجى إدخال اسم المشروع');
-            $('#ndProjectNameInput').focus();
-            return;
-        }
-
-        // Auto-select all sections if none selected yet (selectTemplate loads them async)
-        if (this.selectedSections.length === 0 && this.sections.length > 0) {
-            this.selectedSections = this.sections.map(s => s.id);
-        }
-
-        // Hide new document screen and any modals
-        $('#newDocumentScreen').hide();
-        this.closeModal('projectNameModal');
+        const btn = $('#ndStartBtn');
+        const originalBtnHtml = btn.html();
+        btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-2"></i>جارٍ البدء...');
 
         try {
-            // 1. Create session
+            // If user selected a template from the dropdown on the screen, apply it first
+            const ndTemplateId = parseInt($('#ndTemplateSelect').val());
+            if (ndTemplateId && (!this.selectedTemplate || this.selectedTemplate.id !== ndTemplateId)) {
+                await this.selectTemplate(ndTemplateId);
+            }
+
+            // Read from new document screen inputs (primary) or modal inputs (fallback)
+            const projectName = ($('#ndProjectNameInput').val() || $('#projectNameInput').val() || '').trim();
+            const brief = ($('#ndBriefInput').val() || $('#projectBriefInput').val() || '').trim();
+
+            if (!this.selectedTemplate) {
+                this.showError('يرجى اختيار نوع الوثيقة');
+                $('#ndTemplateSelect').focus();
+                btn.prop('disabled', false).html(originalBtnHtml);
+                return;
+            }
+
+            if (!projectName) {
+                this.showError('يرجى إدخال اسم المشروع');
+                $('#ndProjectNameInput').focus();
+                btn.prop('disabled', false).html(originalBtnHtml);
+                return;
+            }
+
+            // Wait for sections to arrive if they haven't yet (SignalR race condition)
+            if (this.sections.length === 0) {
+                await new Promise((resolve) => {
+                    const timeout = setTimeout(resolve, 3000);
+                    const handler = () => {
+                        clearTimeout(timeout);
+                        this.connection.off('SectionsReceived', handler);
+                        resolve();
+                    };
+                    this.connection.on('SectionsReceived', handler);
+                });
+            }
+
+            // Auto-select all sections if none selected yet
+            if (this.selectedSections.length === 0 && this.sections.length > 0) {
+                this.selectedSections = this.sections.map(s => s.id);
+            }
+
+            // Hide new document screen and any modals
+            $('#newDocumentScreen').hide();
+            this.closeModal('projectNameModal');
+
+            // If brief provided, set pending brief BEFORE starting session
+            // so SessionStarted handler can trigger generation immediately
+            if (brief) {
+                this._pendingBrief = brief;
+            }
+
+            // Create session
             await this.connection.invoke('StartSession',
                 this.selectedTemplate.id,
                 this.selectedSections,
                 projectName
             );
-
-            // 2. If brief provided → auto-trigger AI generation after session starts
-            if (brief) {
-                this._pendingBrief = brief;
-            }
         } catch (error) {
             console.error('Error starting document session:', error);
             this.showError('حدث خطأ في بدء إنشاء الوثيقة');
-            // Bring back the screen on error
+            btn.prop('disabled', false).html(originalBtnHtml);
             this.showNewDocumentScreen();
         }
     }
@@ -816,7 +836,7 @@ class DocumentGeneratorApp {
         $('#wizardRail').css('visibility', 'hidden');
         $('#wizardContent .wizard-tab-bar').css('visibility', 'hidden');
 
-        // Rotate through steps every 4 seconds
+        // Rotate through steps every 12 seconds (AI generation typically takes 30-90s)
         this._thinkingInterval = setInterval(() => {
             this._thinkingStepIndex++;
             if (this._thinkingStepIndex >= steps.length) {
@@ -1135,7 +1155,8 @@ class DocumentGeneratorApp {
             // If thinking overlay is active → smooth transition
             if ($('#thinkingOverlay').hasClass('active')) {
                 this.hideThinkingOverlay(() => {
-                    // Reload wizard state to pick up populated fields
+                    // Clear caches and reload wizard state with AI-populated fields
+                    this.currentSectionFields = null;
                     if (this.connection && this.currentSessionId) {
                         this.connection.invoke('GetWizardState', this.currentSessionId);
                     }
@@ -1769,11 +1790,16 @@ class DocumentGeneratorApp {
         // If current section changed, load its fields
         if (this.wizardState && state.currentSectionIndex !== this.wizardState.currentSectionIndex) {
             this.wizardState = state;
-            this.navigateToSection(state.currentSectionIndex);
+            // Skip navigation if thinking overlay is active (brief generation in progress)
+            // or if SubmitSection already sent SectionFieldsReceived to avoid duplicate round trip
+            if (!$('#thinkingOverlay').hasClass('active') && !this._suppressNextSectionNav) {
+                this.navigateToSection(state.currentSectionIndex);
+            }
+            this._suppressNextSectionNav = false;
         } else {
             this.wizardState = state;
-            // Initial load: load the first section
-            if (!this.currentSectionFields) {
+            // Initial load: load the first section (skip if thinking overlay active)
+            if (!this.currentSectionFields && !$('#thinkingOverlay').hasClass('active')) {
                 this.navigateToSection(state.currentSectionIndex);
             }
         }
@@ -2581,9 +2607,13 @@ class DocumentGeneratorApp {
         btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i>جاري الحفظ...');
 
         try {
+            // Server will send both WizardStateUpdated AND SectionFieldsReceived for the next section
+            // Set flag so renderWizard doesn't trigger a duplicate GetSectionFields call
+            this._suppressNextSectionNav = true;
             await this.connection.invoke('SubmitSection', this.currentSessionId, sectionId, JSON.stringify(fieldValues));
         } catch (e) {
             console.error('Error submitting section:', e);
+            this._suppressNextSectionNav = false;
             this.showError('حدث خطأ في حفظ القسم');
             btn.prop('disabled', false).html('<i class="fas fa-arrow-left me-1"></i>القسم التالي');
         }

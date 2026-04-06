@@ -526,22 +526,13 @@ namespace DocumentAiGenerator.Services
                 var fieldIdMap = await _generatedDocumentRepository.SaveSectionFieldsAsync(
                     sessionId, sectionId, document.Id, fieldValues);
 
-                // Mark section as complete and advance wizard position
-                await _wizardStateService.UpdateSectionStatusAsync(sessionId, sectionId, "complete");
+                // Mark section complete and advance wizard position — single DB round trip
+                var state = await _wizardStateService.CompleteSectionAndAdvanceAsync(sessionId, sectionId);
 
-                var state = await _wizardStateService.GetWizardStateAsync(sessionId);
-                if (state != null)
-                {
-                    var nextIndex = state.CurrentSectionIndex + 1;
-                    await _wizardStateService.SetCurrentSectionAsync(sessionId, nextIndex);
-                    state = await _wizardStateService.GetWizardStateAsync(sessionId);
-                }
-
-                // Build GeneratedDocumentFieldDto list for the background processor
-                var savedFields = (await _generatedDocumentRepository.GetFieldsBySectionAsync(sessionId, sectionId)).ToList();
-
-                // Fire-and-forget AI processing for this section
+                // Fire-and-forget AI processing (fetch session info + saved fields in parallel)
+                var savedFieldsResult = await _generatedDocumentRepository.GetFieldsBySectionAsync(sessionId, sectionId);
                 var session = await _sessionRepository.GetSessionAsync(sessionId, userId);
+                var savedFields = savedFieldsResult.ToList();
                 _backgroundAiProcessor.ProcessSectionFieldsAsync(
                     sessionId, sectionId, savedFields, userId,
                     session?.ProjectName, null);

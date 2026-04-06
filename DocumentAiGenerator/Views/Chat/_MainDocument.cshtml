@@ -857,6 +857,315 @@
         .section-item { flex: 0 0 auto; width: auto; }
         .section-summary-card { display: none; } /* Hide summary cards on mobile rail */
     }
+
+    /* ══════════════════════════════════════════════════════════════════
+       MODERN FORM COMPONENT OVERRIDES
+       Replaces default Bootstrap look with clean, minimal design system
+       ══════════════════════════════════════════════════════════════════ */
+
+    /* ── Section form card ─────────────────────────────────────────── */
+    .section-fields-form {
+        background: var(--bg-primary);
+        border-radius: 16px;
+        padding: 24px;
+        border: 1px solid var(--border-primary);
+        box-shadow: 0 1px 6px rgba(0,0,0,0.04);
+    }
+
+    .section-form-header {
+        margin-bottom: 24px;
+        padding-bottom: 16px;
+        border-bottom: 2px solid var(--border-primary);
+    }
+
+    .section-form-title { font-size: 1.15rem !important; font-weight: 700 !important; color: var(--text-primary) !important; }
+
+    .section-form-actions {
+        display: flex; gap: 10px;
+        padding-top: 16px; margin-top: 8px;
+        border-top: 1px solid var(--border-primary);
+    }
+
+    .section-form-actions .btn-primary {
+        background: var(--primary-color, #10b981) !important; border-color: var(--primary-color) !important;
+        border-radius: 10px !important; padding: 10px 28px !important; font-weight: 600 !important;
+        box-shadow: 0 2px 8px rgba(16,185,129,0.25) !important; transition: all 0.2s !important;
+    }
+    .section-form-actions .btn-primary:hover {
+        background: var(--primary-hover, #059669) !important; border-color: var(--primary-hover) !important;
+        transform: translateY(-1px) !important; box-shadow: 0 4px 14px rgba(16,185,129,0.35) !important;
+    }
+
+    /* ── Field wrappers ────────────────────────────────────────────── */
+    .field-wrapper { margin-bottom: 28px; }
+
+    .field-label {
+        display: flex; align-items: center; gap: 6px;
+        font-size: 0.78rem !important; font-weight: 700 !important;
+        letter-spacing: 0.06em; text-transform: uppercase;
+        color: var(--text-secondary, #64748b) !important; margin-bottom: 8px !important;
+    }
+
+    .field-help {
+        font-size: 0.82rem; color: var(--text-secondary, #64748b);
+        margin-bottom: 10px; line-height: 1.5;
+        background: rgba(16,185,129,0.05); border-radius: 8px;
+        padding: 8px 12px; border-inline-start: 3px solid var(--primary-color);
+    }
+
+    /* ── Text inputs & textareas ───────────────────────────────────── */
+    .field-input.form-control,
+    .field-input.form-select,
+    textarea.field-input {
+        background: var(--bg-secondary, #f8fafc) !important;
+        border: 1.5px solid var(--border-primary, #e2e8f0) !important;
+        border-radius: 10px !important; padding: 11px 14px !important;
+        font-size: 0.92rem !important; color: var(--text-primary) !important;
+        box-shadow: none !important; transition: border-color 0.2s, box-shadow 0.2s, background 0.2s !important;
+    }
+    .field-input.form-control:focus,
+    .field-input.form-select:focus,
+    textarea.field-input:focus {
+        border-color: var(--primary-color, #10b981) !important;
+        background: var(--bg-primary, #fff) !important;
+        box-shadow: 0 0 0 3px rgba(16,185,129,0.12) !important;
+        outline: none !important;
+    }
+
+    /* ── List Input Component ──────────────────────────────────────── */
+    .list-input-container {
+        background: var(--bg-secondary, #f8fafc);
+        border: 1.5px solid var(--border-primary); border-radius: 12px;
+        padding: 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+
+    .list-input-row {
+        display: flex !important; align-items: center !important; gap: 8px !important;
+        background: var(--bg-primary, #fff); border: 1px solid var(--border-primary);
+        border-radius: 8px; padding: 5px 10px;
+        transition: border-color 0.15s, box-shadow 0.15s;
+        margin-bottom: 0 !important;
+    }
+    .list-input-row:focus-within {
+        border-color: var(--primary-color) !important; box-shadow: 0 0 0 2px rgba(16,185,129,0.1) !important;
+    }
+
+    span.list-row-number.badge,
+    .list-row-number {
+        width: 22px !important; height: 22px !important; min-width: 22px;
+        border-radius: 50% !important; background: var(--primary-color, #10b981) !important;
+        color: #fff !important; font-size: 0.68rem !important; font-weight: 700 !important;
+        display: inline-flex !important; align-items: center !important; justify-content: center !important;
+        padding: 0 !important; margin: 0 !important; flex-shrink: 0;
+        line-height: 1 !important;
+    }
+
+    .list-item-input {
+        border: none !important; background: transparent !important;
+        padding: 4px 6px !important; font-size: 0.88rem !important;
+        box-shadow: none !important; flex: 1;
+    }
+    .list-item-input:focus { outline: none !important; box-shadow: none !important; }
+
+    .list-remove-btn, button.list-remove-btn {
+        border: none !important; background: transparent !important;
+        color: var(--text-muted, #94a3b8) !important; padding: 2px 6px !important;
+        border-radius: 6px !important; box-shadow: none !important;
+        transition: color 0.15s, background 0.15s !important;
+        line-height: 1 !important;
+    }
+    .list-remove-btn:hover { color: var(--error-color, #ef4444) !important; background: var(--error-bg, #fee2e2) !important; }
+
+    .list-add-btn, button.list-add-btn {
+        border: 1.5px dashed var(--border-primary) !important; background: transparent !important;
+        color: var(--text-muted) !important; border-radius: 8px !important;
+        padding: 8px 16px !important; font-size: 0.83rem !important;
+        width: 100%; transition: all 0.15s !important; margin-top: 2px !important;
+        display: flex !important; align-items: center !important; justify-content: center !important; gap: 6px;
+    }
+    .list-add-btn:hover { border-color: var(--primary-color) !important; color: var(--primary-color) !important; background: rgba(16,185,129,0.04) !important; }
+
+    /* ── Table Input Component ─────────────────────────────────────── */
+    .table-input-container {
+        border: 1.5px solid var(--border-primary); border-radius: 12px; overflow: hidden;
+    }
+    .table-input-container .table-responsive { margin: 0; border-radius: 0; }
+    .table-input-container .structured-table,
+    .table-input-container table.table {
+        border: none !important; margin-bottom: 0; border-collapse: collapse !important;
+    }
+    .table-input-container thead,
+    .table-input-container .table-light {
+        background: linear-gradient(135deg, #f0fdf4, #ecfdf5) !important;
+        border-bottom: 2px solid var(--primary-color, #10b981) !important;
+    }
+    .table-input-container thead th {
+        font-size: 0.72rem !important; font-weight: 700 !important; text-transform: uppercase !important;
+        letter-spacing: 0.05em !important; color: #047857 !important; padding: 10px 10px !important;
+        border: none !important; background: transparent !important; white-space: nowrap !important;
+    }
+    .table-input-container tbody tr {
+        border-bottom: 1px solid var(--border-primary) !important; transition: background 0.1s;
+    }
+    .table-input-container tbody tr:last-child { border-bottom: none !important; }
+    .table-input-container tbody tr:hover { background: var(--bg-secondary, #f8fafc) !important; }
+    .table-input-container td { border: none !important; padding: 3px 6px !important; vertical-align: middle !important; }
+
+    .table-cell-input {
+        border: none !important; background: transparent !important;
+        padding: 6px 4px !important; font-size: 0.85rem !important;
+        box-shadow: none !important; border-radius: 0 !important;
+        border-bottom: 1.5px solid transparent !important; width: 100% !important;
+        transition: border-color 0.15s, background 0.15s !important;
+    }
+    .table-cell-input:focus {
+        border-bottom-color: var(--primary-color, #10b981) !important;
+        background: rgba(16,185,129,0.04) !important; outline: none !important; box-shadow: none !important;
+    }
+
+    .table-row-number { font-size: 0.7rem !important; font-weight: 700 !important; color: var(--text-muted) !important; text-align: center !important; }
+
+    .table-remove-row, button.table-remove-row {
+        border: none !important; background: transparent !important;
+        color: var(--text-muted, #94a3b8) !important; padding: 3px 6px !important;
+        border-radius: 6px !important; box-shadow: none !important; transition: color 0.15s, background 0.15s !important;
+    }
+    .table-remove-row:hover { color: var(--error-color, #ef4444) !important; background: var(--error-bg, #fee2e2) !important; }
+
+    .table-add-row, button.table-add-row {
+        border: none !important; border-top: 1.5px dashed var(--border-primary) !important;
+        border-radius: 0 0 10px 10px !important; background: var(--bg-secondary) !important;
+        color: var(--text-muted) !important; width: 100% !important;
+        padding: 10px 16px !important; font-size: 0.83rem !important;
+        text-align: start; display: flex !important; align-items: center !important; gap: 6px;
+        transition: all 0.15s !important; margin-top: 0 !important;
+    }
+    .table-add-row:hover { background: rgba(16,185,129,0.06) !important; color: var(--primary-color) !important; border-top-color: var(--primary-color) !important; }
+
+    /* ── Dynamic Procedure Cards ───────────────────────────────────── */
+    .dynamic-cards-wrapper .field-label {
+        font-size: 1rem !important; color: var(--text-primary) !important;
+        font-weight: 700 !important; text-transform: none !important; letter-spacing: 0 !important;
+        margin-bottom: 14px !important;
+    }
+
+    .dynamic-cards-container { display: flex; flex-direction: column; gap: 16px; }
+
+    .dynamic-card {
+        border: 1.5px solid var(--border-primary) !important; border-radius: 14px !important;
+        overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.04) !important;
+        transition: box-shadow 0.2s, border-color 0.2s !important;
+    }
+    .dynamic-card:hover { border-color: rgba(16,185,129,0.45) !important; box-shadow: 0 4px 16px rgba(16,185,129,0.08) !important; }
+
+    .dynamic-card .card-header {
+        background: linear-gradient(135deg, #f0fdf4, #ecfdf5) !important;
+        border-bottom: 1.5px solid var(--border-primary) !important; padding: 14px 16px !important;
+    }
+
+    .dynamic-card-title { display: flex; align-items: center; gap: 10px; font-size: 0.9rem; color: var(--text-primary); }
+
+    .dynamic-card-title .badge.bg-primary {
+        background: var(--primary-color, #10b981) !important; border-radius: 20px !important;
+        font-size: 0.7rem !important; padding: 4px 10px !important;
+    }
+
+    .collapse-icon { color: var(--text-muted); transition: transform 0.2s; }
+
+    .dynamic-card .card-body { padding: 20px !important; background: var(--bg-primary) !important; }
+
+    .dynamic-subfield { margin-bottom: 20px !important; }
+    .dynamic-subfield .form-label.fw-semibold {
+        font-size: 0.76rem !important; font-weight: 700 !important; text-transform: uppercase !important;
+        letter-spacing: 0.05em !important; color: var(--text-secondary, #64748b) !important; margin-bottom: 8px !important;
+    }
+
+    .dynamic-sub-input.form-control {
+        background: var(--bg-secondary) !important; border: 1.5px solid var(--border-primary) !important;
+        border-radius: 10px !important; font-size: 0.88rem !important; padding: 10px 14px !important;
+        transition: border-color 0.2s, box-shadow 0.2s !important;
+    }
+    .dynamic-sub-input.form-control:focus {
+        border-color: var(--primary-color) !important; box-shadow: 0 0 0 3px rgba(16,185,129,0.12) !important;
+        background: var(--bg-primary) !important;
+    }
+
+    /* Mermaid live preview */
+    .mermaid-live-preview {
+        min-height: 60px; background: #fafafa !important;
+        border: 1.5px solid var(--border-primary) !important; border-radius: 10px !important;
+        padding: 16px !important; margin-top: 12px !important; font-size: 0.82rem;
+        overflow-x: auto;
+    }
+
+    /* Dynamic sub-list */
+    .sub-list-container {
+        background: var(--bg-secondary); border: 1.5px solid var(--border-primary);
+        border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px;
+    }
+    .sub-list-row {
+        background: var(--bg-primary); border: 1px solid var(--border-primary);
+        border-radius: 8px; padding: 4px 8px; margin-bottom: 0 !important;
+        display: flex; align-items: center; gap: 8px;
+    }
+    .sub-list-row:focus-within { border-color: var(--primary-color); }
+
+    .sub-list-item { border: none !important; background: transparent !important; box-shadow: none !important; flex: 1; }
+    .sub-list-item:focus { outline: none !important; }
+
+    .sub-list-remove { border: none !important; background: transparent !important; color: var(--text-muted) !important; transition: color 0.15s !important; }
+    .sub-list-remove:hover { color: var(--error-color) !important; }
+
+    .sub-list-add {
+        border: 1.5px dashed var(--border-primary) !important; background: transparent !important;
+        color: var(--text-muted) !important; border-radius: 8px !important;
+        padding: 6px !important; font-size: 0.8rem !important; width: 100%;
+        transition: all 0.15s !important; display: flex; align-items: center; justify-content: center; gap: 5px;
+    }
+    .sub-list-add:hover { border-color: var(--primary-color) !important; color: var(--primary-color) !important; }
+
+    /* Sub-table */
+    .sub-table-container { border: 1.5px solid var(--border-primary); border-radius: 10px; overflow: hidden; }
+    .sub-table-container .table { margin-bottom: 0; border: none !important; }
+    .sub-table-container .table thead th {
+        background: #f0fdf4 !important; color: #047857 !important; font-size: 0.72rem !important;
+        font-weight: 700 !important; text-transform: uppercase !important; letter-spacing: 0.05em !important;
+        border: none !important; padding: 8px 10px !important; border-bottom: 2px solid var(--primary-color) !important;
+    }
+    .sub-table-container .table td {
+        border: none !important; border-bottom: 1px solid var(--border-primary) !important;
+        padding: 3px 6px !important; vertical-align: middle !important;
+    }
+    .sub-table-container .table tbody tr:last-child td { border-bottom: none !important; }
+    .sub-tbl-cell { border: none !important; background: transparent !important; box-shadow: none !important; border-bottom: 1.5px solid transparent !important; width: 100% !important; transition: border-color 0.15s !important; }
+    .sub-tbl-cell:focus { border-bottom-color: var(--primary-color) !important; outline: none !important; box-shadow: none !important; background: rgba(16,185,129,0.04) !important; }
+    .sub-tbl-num { font-size: 0.7rem !important; font-weight: 700 !important; color: var(--text-muted) !important; text-align: center !important; }
+    .sub-tbl-remove { border: none !important; background: transparent !important; color: var(--text-muted) !important; transition: color 0.15s, background 0.15s !important; border-radius: 6px !important; }
+    .sub-tbl-remove:hover { color: var(--error-color) !important; background: var(--error-bg) !important; }
+
+    /* Add / Remove procedure buttons */
+    .dynamic-card-add, button.dynamic-card-add {
+        background: transparent !important; border: 2px dashed var(--border-primary) !important;
+        border-radius: 12px !important; color: var(--text-muted) !important;
+        padding: 14px 20px !important; font-size: 0.9rem !important; width: 100%;
+        transition: all 0.2s !important;
+        display: flex !important; align-items: center !important; justify-content: center !important; gap: 8px;
+    }
+    .dynamic-card-add:hover { border-color: var(--primary-color) !important; color: var(--primary-color) !important; background: rgba(16,185,129,0.04) !important; }
+
+    .dynamic-card-remove {
+        border: none !important; background: transparent !important; color: var(--text-muted) !important;
+        padding: 4px 8px !important; border-radius: 6px !important; transition: color 0.15s, background 0.15s !important;
+    }
+    .dynamic-card-remove:hover { color: var(--error-color) !important; background: var(--error-bg) !important; }
+
+    /* ── Section rail active state – use brand green ────────────────── */
+    .section-item.active { background: rgba(16,185,129,0.08) !important; border-color: var(--primary-color, #10b981) !important; }
+    .section-item.active .section-item-label { color: var(--primary-color, #10b981) !important; }
+    .section-status-icon.complete { background: rgba(16,185,129,0.15) !important; color: var(--primary-color, #10b981) !important; }
+    .section-status-icon.in_progress { background: rgba(59,130,246,0.15) !important; color: #3b82f6 !important; }
+    .wizard-progress-bar-fill { background: var(--primary-color, #10b981) !important; }
+
 </style>
 
 @* Main Document Area *@
@@ -925,11 +1234,15 @@
 
         <div class="nd-form-group">
             <label class="nd-form-label" for="ndBriefInput">
-                صف بإيجاز ما يقدمه هذا النظام أو الخدمة
+                <i class="fas fa-robot" style="color:var(--primary-color,#0d6efd);margin-inline-end:6px;"></i>
+                وصف المشروع — يُستخدم لتوليد المحتوى تلقائياً
             </label>
-            <textarea class="nd-form-input nd-form-textarea" id="ndBriefInput" dir="rtl"
-                placeholder="مثال: خدمة تسجيل تطبيقات التوصيل — تشمل تقديم الطلب ودراسته وإصدار الشهادة. المستخدمون الرئيسيون: مقدم الطلب، المدير، الدارس."></textarea>
-            <p class="nd-form-hint">كلما وصفت أكثر، كان المحتوى المقترح أدق وأفضل</p>
+            <textarea class="nd-form-input nd-form-textarea" id="ndBriefInput" dir="rtl" rows="4"
+                placeholder="مثال: خدمة تسجيل تطبيقات التوصيل — تشمل تقديم الطلب ودراسته وإصدار الشهادة. المستخدمون الرئيسيون: مقدم الطلب، المدير، الدارس.&#10;&#10;اذكر: اسم الخدمة، الإجراءات الرئيسية، الأدوار، وأي متطلبات خاصة."></textarea>
+            <p class="nd-form-hint">
+                <i class="fas fa-info-circle" style="margin-inline-end:4px;"></i>
+                كلما وصفت أكثر، كان المحتوى المقترح أدق. إذا تركت الحقل فارغاً ستُعبئ الأقسام يدوياً.
+            </p>
         </div>
 
         <div class="nd-actions">
@@ -953,6 +1266,9 @@
             <div class="thinking-status">
                 <div class="thinking-status-text" id="thinkingStatusText">جارٍ تحليل متطلبات المشروع...</div>
                 <div class="thinking-status-sub">يقوم الذكاء الاصطناعي بإعداد محتوى مقترح لكل قسم</div>
+                <div class="thinking-status-sub mt-2" style="font-style:italic;color:var(--text-muted,#6c757d);">
+                    قد تستغرق هذه العملية دقيقة إلى دقيقتين — يرجى الانتظار
+                </div>
             </div>
             <div class="thinking-dots">
                 <div class="thinking-dot"></div>

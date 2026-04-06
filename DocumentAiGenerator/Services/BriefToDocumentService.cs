@@ -53,7 +53,7 @@ public class BriefToDocumentService
         var result = new BriefGenerationResult { SessionId = sessionId };
 
         try
-        {
+            {
             // 1. Build the template structure payload for AI
             await NotifyProgress(connectionId, "building_template", "جارٍ تحليل هيكل القالب...", 5);
             var templatePayload = await BuildTemplateStructureAsync(templateId, selectedSectionIds);

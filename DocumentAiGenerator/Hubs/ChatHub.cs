@@ -481,6 +481,14 @@ public class ChatHub : Hub
             var updatedState = await _chatService.SubmitSectionAsync(sessionId, userId, sectionId, fieldValues);
             await Clients.Caller.SendAsync("WizardStateUpdated", updatedState);
 
+            // Proactively push the next section's fields so the client avoids a second round trip
+            if (updatedState != null && updatedState.CurrentSectionIndex < updatedState.Sections.Count)
+            {
+                var nextSection = updatedState.Sections[updatedState.CurrentSectionIndex];
+                var nextSectionFields = await _chatService.GetSectionFieldsAsync(sessionId, nextSection.SectionId);
+                await Clients.Caller.SendAsync("SectionFieldsReceived", nextSectionFields);
+            }
+
             _logger.LogInformation("Section {SectionId} submitted for session {SessionId} by user {UserId}", sectionId, sessionId, userId);
         }
         catch (Exception ex)

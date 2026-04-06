@@ -788,15 +788,19 @@ namespace DocumentAiGenerator.Repositories
                 using var connection = new SqlConnection(_connectionString);
                 await connection.OpenAsync();
 
-                // Build a code → id lookup for quick access
+                // Build code → id AND displayName → id lookups so AI can use either key convention
                 var codeToId = dynamicSubFields.ToDictionary(
                     df => df.FieldCode, df => df.Id, StringComparer.OrdinalIgnoreCase);
+                var nameToId = dynamicSubFields
+                    .Where(df => !string.IsNullOrWhiteSpace(df.DisplayName))
+                    .ToDictionary(df => df.DisplayName, df => df.Id, StringComparer.OrdinalIgnoreCase);
 
                 foreach (var procedure in procedureInstances)
                 {
                     foreach (var kv in procedure)
                     {
-                        if (!codeToId.TryGetValue(kv.Key, out var dynFieldId)) continue;
+                        if (!codeToId.TryGetValue(kv.Key, out var dynFieldId) &&
+                            !nameToId.TryGetValue(kv.Key, out dynFieldId)) continue;
                         if (string.IsNullOrWhiteSpace(kv.Value)) continue;
 
                         await connection.ExecuteAsync(@"

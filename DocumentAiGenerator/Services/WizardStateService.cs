@@ -115,6 +115,24 @@ public class WizardStateService
     }
 
     /// <summary>
+    /// Mark a section complete and advance to the next index in a single DB read+write.
+    /// Returns the updated state.
+    /// </summary>
+    public async Task<WizardStateDto?> CompleteSectionAndAdvanceAsync(string sessionId, int sectionId)
+    {
+        var state = await GetWizardStateAsync(sessionId);
+        if (state == null) return null;
+
+        var section = state.Sections.FirstOrDefault(s => s.SectionId == sectionId);
+        if (section != null)
+            section.Status = "complete";
+
+        state.CurrentSectionIndex = Math.Clamp(state.CurrentSectionIndex + 1, 0, state.Sections.Count);
+        await PersistStateAsync(sessionId, state);
+        return state;
+    }
+
+    /// <summary>
     /// Update AI processing counts for a section based on the latest DB status.
     /// Called by BackgroundAiProcessor after each field completes.
     /// </summary>
