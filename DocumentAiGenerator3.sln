@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.13.35931.197
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "DocumentAiGenerator", "DocumentAiGenerator\DocumentAiGenerator.csproj", "{69F6E405-96BF-4BC0-B390-3194685AEDEC}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{69F6E405-96BF-4BC0-B390-3194685AEDEC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{69F6E405-96BF-4BC0-B390-3194685AEDEC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{69F6E405-96BF-4BC0-B390-3194685AEDEC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{69F6E405-96BF-4BC0-B390-3194685AEDEC}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {B8C093EC-9F26-4E05-92CA-FBBE08D02AE3}
+	EndGlobalSection
+EndGlobal

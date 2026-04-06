@@ -1,0 +1,59 @@
+﻿@* Views/Shared/_ValidationScriptsPartial.cshtml *@
+<script src="https://ajax.aspnetcdn.com/ajax/jquery.validate/1.19.5/jquery.validate.min.js"></script>
+<script src="https://ajax.aspnetcdn.com/ajax/jquery.validation.unobtrusive/3.2.11/jquery.validate.unobtrusive.min.js"></script>
+
+<script>
+    // تخصيص رسائل الخطأ باللغة العربية
+    if ($.validator) {
+        $.validator.setDefaults({
+            highlight: function(element) {
+                $(element).addClass('error');
+            },
+            unhighlight: function(element) {
+                $(element).removeClass('error');
+            }
+        });
+
+        // إضافة رسائل الخطأ المخصصة
+        $.validator.messages = {
+            required: "هذا الحقل مطلوب",
+            email: "يرجى إدخال بريد إلكتروني صحيح",
+            minlength: $.validator.format("يرجى إدخال {0} أحرف على الأقل"),
+            maxlength: $.validator.format("يرجى ألا تزيد عن {0} أحرف"),
+            equalTo: "يرجى إدخال نفس القيمة مرة أخرى"
+        };
+    }
+</script>
+
+<style>
+    .form-input.error {
+        border-color: #dc2626 !important;
+        box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1) !important;
+    }
+
+    .field-validation-error {
+        color: #dc2626;
+        font-size: 12px;
+        margin-top: 4px;
+        display: block;
+    }
+
+    .validation-summary-errors {
+        background: #fef2f2;
+        border: 1px solid #fecaca;
+        border-radius: 8px;
+        padding: 12px 16px;
+        margin-bottom: 20px;
+        color: #991b1b;
+        font-size: 14px;
+    }
+
+        .validation-summary-errors ul {
+            margin: 0;
+            padding-right: 20px;
+        }
+
+        .validation-summary-errors li {
+            margin-bottom: 5px;
+        }
+</style>

@@ -1,0 +1,1110 @@
+@* Component: MainDocument — Wizard Document Builder (002) *@
+
+<style>
+    /* ── Wizard Container ──────────────────────────────────────────────────── */
+    #wizardContainer {
+        display: flex;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    /* ── Section Rail (left) ───────────────────────────────────────────────── */
+    #wizardRail {
+        width: 280px;
+        flex-shrink: 0;
+        overflow-y: auto;
+        border-inline-end: 1px solid var(--border-color, #e0e0e0);
+        padding: 16px 12px;
+        background: var(--sidebar-bg, #f8f9fa);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .wizard-rail-header {
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted, #6c757d);
+        padding: 0 4px 8px;
+        border-bottom: 1px solid var(--border-color, #e0e0e0);
+        margin-bottom: 4px;
+    }
+
+    .wizard-progress-bar-wrap {
+        background: var(--border-color, #e0e0e0);
+        border-radius: 4px;
+        height: 4px;
+        margin: 0 4px 12px;
+    }
+
+    .wizard-progress-bar-fill {
+        background: var(--primary-color);
+        height: 100%;
+        border-radius: 4px;
+        transition: width 0.4s ease;
+        width: 0%;
+    }
+
+    /* ── Section Items ──────────────────────────────────────────────────────── */
+    .section-item {
+        display: flex;
+        flex-direction: column;
+        gap: 0;
+        padding: 10px 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        transition: background 0.15s, box-shadow 0.15s;
+        border: 1px solid transparent;
+        position: relative;
+    }
+
+    .section-item-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+    }
+
+    .section-item:hover {
+        background: var(--hover-bg, #e9ecef);
+    }
+
+    .section-item.active {
+        background: var(--primary-light, #e7f1ff);
+        border-color: var(--primary, #0d6efd);
+    }
+
+    .section-status-icon {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        font-size: 11px;
+    }
+
+    .section-status-icon.not_started {
+        background: var(--border-color, #dee2e6);
+        color: var(--text-muted, #6c757d);
+    }
+
+    .section-status-icon.in_progress {
+        background: var(--info-bg);
+        color: var(--info-color);
+    }
+
+    .section-status-icon.complete {
+        background: var(--success-bg);
+        color: var(--success-color);
+    }
+
+    .section-item-label {
+        flex: 1;
+        font-size: 0.875rem;
+        line-height: 1.3;
+        font-weight: 500;
+    }
+
+    .section-item.active .section-item-label {
+        color: var(--primary, #0d6efd);
+        font-weight: 600;
+    }
+
+    .section-field-count {
+        font-size: 0.7rem;
+        color: var(--text-muted, #6c757d);
+    }
+
+    /* ── T034: Section Summary Cards ─────────────────────────────────────────── */
+    .section-summary-card {
+        margin-top: 6px;
+        padding: 6px 8px;
+        background: rgba(0, 0, 0, 0.03);
+        border-radius: 5px;
+        border: 1px solid rgba(0, 0, 0, 0.06);
+        width: 100%;
+        max-height: 80px;
+        overflow: hidden;
+    }
+
+    .section-item.active .section-summary-card {
+        background: rgba(16, 185, 129, 0.06);
+        border-color: rgba(16, 185, 129, 0.15);
+    }
+
+    .section-summary-field {
+        display: flex;
+        gap: 4px;
+        font-size: 0.72rem;
+        line-height: 1.35;
+        margin-bottom: 2px;
+        overflow: hidden;
+    }
+
+    .section-summary-label {
+        color: var(--text-muted, #6c757d);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .section-summary-value {
+        color: var(--text-body, #212529);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        flex: 1;
+    }
+
+    .section-summary-more {
+        font-size: 0.68rem;
+        color: var(--text-muted, #6c757d);
+        margin-top: 2px;
+        font-style: italic;
+    }
+
+    /* ── Wizard Content (right) ─────────────────────────────────────────────── */
+    #wizardContent {
+        flex-grow: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+    }
+
+    /* ── Tab Bar ────────────────────────────────────────────────────────────── */
+    .wizard-tab-bar {
+        display: flex;
+        border-bottom: 1px solid var(--border-color, #e0e0e0);
+        background: var(--surface, #fff);
+        padding: 0 20px;
+        gap: 4px;
+        flex-shrink: 0;
+    }
+
+    .wizard-tab-btn {
+        padding: 10px 16px;
+        border: none;
+        background: none;
+        cursor: pointer;
+        font-size: 0.875rem;
+        font-weight: 500;
+        color: var(--text-muted, #6c757d);
+        border-bottom: 2px solid transparent;
+        margin-bottom: -1px;
+        transition: color 0.15s, border-color 0.15s;
+        position: relative;
+    }
+
+    .wizard-tab-btn:hover {
+        color: var(--text, #212529);
+    }
+
+    .wizard-tab-btn.active {
+        color: var(--primary, #0d6efd);
+        border-bottom-color: var(--primary, #0d6efd);
+    }
+
+    .preview-badge {
+        display: none;
+        position: absolute;
+        top: 4px;
+        inset-inline-end: 2px;
+        background: #dc3545;
+        color: #fff;
+        font-size: 0.65rem;
+        font-weight: 700;
+        line-height: 1;
+        padding: 2px 5px;
+        border-radius: 8px;
+        min-width: 16px;
+        text-align: center;
+    }
+
+    /* ── Tab Panels ─────────────────────────────────────────────────────────── */
+    .tab-panel {
+        display: none;
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px 24px;
+    }
+
+    .tab-panel.active {
+        display: block;
+    }
+
+    /* ── Review Screen ───────────────────────────────────────────────────────── */
+    #reviewScreen {
+        display: none;
+        flex: 1;
+        overflow-y: auto;
+        padding: 20px 24px;
+    }
+
+    /* ── Section Form ────────────────────────────────────────────────────────── */
+    .section-form-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .section-form-title {
+        font-size: 1.1rem;
+        font-weight: 600;
+        margin: 0;
+    }
+
+    .section-form-actions {
+        display: flex;
+        gap: 8px;
+    }
+
+    .field-wrapper {
+        margin-bottom: 20px;
+    }
+
+    .field-label {
+        display: block;
+        font-weight: 600;
+        margin-bottom: 4px;
+        font-size: 0.9rem;
+    }
+
+    .field-label .required-indicator {
+        color: var(--error-color);
+        margin-inline-start: 2px;
+    }
+
+    .field-help {
+        font-size: 0.8rem;
+        color: var(--text-muted, #6c757d);
+        margin-bottom: 6px;
+        line-height: 1.4;
+    }
+
+    .validation-feedback {
+        font-size: 0.78rem;
+        margin-top: 4px;
+        display: none;
+        padding-inline-start: 8px;
+        border-inline-start: 3px solid transparent;
+    }
+
+    .validation-feedback.valid   { color: var(--success-color); border-color: var(--success-color); display: block; }
+    .validation-feedback.warning { color: var(--warning-color); border-color: var(--warning-color); display: block; }
+    .validation-feedback.error   { color: var(--error-color); border-color: var(--error-color); display: block; }
+
+    .char-count {
+        font-size: 0.75rem;
+        color: var(--text-muted, #6c757d);
+        text-align: end;
+        margin-top: 2px;
+    }
+
+    /* ── Read-only Section View ──────────────────────────────────────────────── */
+    .field-summary-card {
+        padding: 12px 16px;
+        background: var(--surface, #f8f9fa);
+        border-radius: 8px;
+        border: 1px solid var(--border-color, #dee2e6);
+        margin-bottom: 12px;
+        display: flex;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .field-summary-body {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .field-summary-label {
+        font-size: 0.78rem;
+        font-weight: 600;
+        color: var(--text-muted, #6c757d);
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-bottom: 4px;
+    }
+
+    .field-summary-value {
+        font-size: 0.9rem;
+        line-height: 1.5;
+        white-space: pre-wrap;
+        word-break: break-word;
+    }
+
+    .field-summary-ai-badge {
+        font-size: 0.7rem;
+        background: var(--info-bg);
+        color: var(--secondary-active);
+        padding: 1px 6px;
+        border-radius: 10px;
+        margin-inline-start: 6px;
+        vertical-align: middle;
+    }
+
+    .field-edit-btn {
+        flex-shrink: 0;
+        font-size: 0.8rem;
+        padding: 4px 10px;
+    }
+
+    /* ── Preview Tab Content ─────────────────────────────────────────────────── */
+    #previewTabPanel .preview-document-content {
+        font-size: 0.9rem;
+        line-height: 1.7;
+    }
+
+    #previewTabPanel .preview-document-content h1 { font-size: 1.4rem; margin-top: 1.2em; }
+    #previewTabPanel .preview-document-content h2 { font-size: 1.15rem; margin-top: 1em; color: #555; }
+    #previewTabPanel .preview-document-content h3 { font-size: 1rem; margin-top: 0.8em; }
+
+    .preview-processing-placeholder {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--warning-bg);
+        border: 1px solid var(--warning-border);
+        border-radius: 4px;
+        padding: 2px 8px;
+        font-size: 0.8rem;
+        color: var(--text-primary);
+    }
+
+    .preview-processing-placeholder .spinner-border {
+        width: 10px;
+        height: 10px;
+        border-width: 1px;
+    }
+
+    .preview-failed-placeholder {
+        display: inline-block;
+        background: var(--warning-bg);
+        border: 1px solid var(--warning-border);
+        border-radius: 4px;
+        padding: 1px 6px;
+        font-size: 0.8rem;
+        cursor: help;
+    }
+
+    /* ── T038: Large document / collapsible preview sections ─────────────────── */
+    /* Thin custom scrollbar for rail (only relevant when many sections) */
+    #wizardRail::-webkit-scrollbar { width: 4px; }
+    #wizardRail::-webkit-scrollbar-track { background: transparent; }
+    #wizardRail::-webkit-scrollbar-thumb { background: var(--border-color, #dee2e6); border-radius: 4px; }
+
+    /* Collapsible section headings in preview */
+    .preview-document-content h2.preview-section-heading {
+        cursor: pointer;
+        user-select: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .preview-document-content h2.preview-section-heading::before {
+        content: '▼';
+        font-size: 0.65em;
+        transition: transform 0.2s;
+    }
+
+    .preview-document-content h2.preview-section-heading.collapsed::before {
+        transform: rotate(-90deg);
+    }
+
+    .preview-section-body {
+        display: grid;
+        grid-template-rows: 1fr;
+        transition: grid-template-rows 0.25s ease;
+    }
+
+    .preview-section-body > * {
+        overflow: hidden;
+        min-height: 0;
+    }
+
+    .preview-section-body.collapsed {
+        grid-template-rows: 0fr;
+    }
+
+    /* ── T041: RTL Polish ────────────────────────────────────────────────────── */
+    /* All layout uses logical properties (inline-start/end) so RTL auto-flips. */
+    /* Ensure tab bar reads RTL: tabs flow naturally in RTL flex context */
+    [dir="rtl"] .wizard-tab-bar {
+        flex-direction: row; /* tabs remain left-to-right reading but ordered RTL */
+    }
+
+    /* Section summary fields — right-align labels for RTL */
+    [dir="rtl"] .section-summary-field {
+        flex-direction: row-reverse;
+    }
+
+    /* Validation feedback — RTL text alignment */
+    [dir="rtl"] .validation-feedback {
+        padding-inline-start: 8px;
+        text-align: right;
+    }
+
+    /* Section form actions button alignment for RTL */
+    [dir="rtl"] .section-form-actions {
+        text-align: right;
+    }
+
+    /* Review screen summary panel RTL */
+    [dir="rtl"] #reviewSummaryPanel .row {
+        flex-direction: row-reverse;
+    }
+
+    /* ── Welcome Dashboard ───────────────────────────────────────────────────── */
+    #welcomeContent.welcome-content {
+        display: flex !important;
+        flex-direction: column !important;
+        align-items: flex-start !important;
+        justify-content: flex-start !important;
+        padding: 48px 52px;
+        overflow-y: auto;
+        height: 100%;
+        box-sizing: border-box;
+    }
+
+    .wc-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 36px;
+        flex-shrink: 0;
+        width: 100%;
+        gap: 16px;
+    }
+
+    .wc-title {
+        font-size: 2rem;
+        font-weight: 800;
+        margin: 0 0 6px;
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+        color: var(--text-primary);
+    }
+
+    .wc-title-name {
+        color: #10b981;
+    }
+
+    .wc-sub {
+        font-size: 0.92rem;
+        color: var(--text-muted, #6c757d);
+        margin: 0;
+        line-height: 1.5;
+    }
+
+    .wc-section-label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--text-muted, #64748b);
+        margin-bottom: 14px;
+        flex-shrink: 0;
+        width: 100%;
+    }
+
+    .wc-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 12px;
+        width: 100%;
+    }
+
+    @@keyframes wc-card-in {
+        from { opacity: 0; transform: translateY(10px); }
+        to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .wc-session-card {
+        background: var(--bg-secondary, #1e293b);
+        border: 1px solid var(--border-primary, #334155);
+        border-radius: 10px;
+        padding: 16px 18px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        transition: border-color 0.18s ease, transform 0.18s cubic-bezier(0, 0, 0.2, 1), box-shadow 0.18s ease;
+        animation: wc-card-in 0.25s cubic-bezier(0, 0, 0.2, 1) both;
+        text-align: start;
+        min-height: 110px;
+    }
+
+    .wc-session-card:hover {
+        border-color: #10b981;
+        transform: translateY(-2px);
+        box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(16, 185, 129, 0.15);
+    }
+
+    .wc-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .wc-card-icon {
+        width: 32px;
+        height: 32px;
+        border-radius: 7px;
+        background: rgba(16, 185, 129, 0.12);
+        color: #10b981;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.82rem;
+        flex-shrink: 0;
+    }
+
+    .wc-card-badge {
+        font-size: 0.67rem;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 20px;
+        white-space: nowrap;
+        letter-spacing: 0.03em;
+    }
+
+    .wc-status-0 { background: rgba(100,116,139,0.15); color: #94a3b8; }
+    .wc-status-1 { background: rgba(59,130,246,0.15);  color: #60a5fa; }
+    .wc-status-2 { background: rgba(16,185,129,0.15);  color: #34d399; }
+    .wc-status-3 { background: rgba(139,92,246,0.15);  color: #a78bfa; }
+
+    .wc-card-title {
+        font-size: 0.875rem;
+        font-weight: 600;
+        margin: 0;
+        line-height: 1.45;
+        overflow: hidden;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        color: var(--text-primary);
+    }
+
+    .wc-card-date {
+        font-size: 0.7rem;
+        color: var(--text-muted, #64748b);
+        margin-top: auto;
+    }
+
+    @@keyframes wc-dot-pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.35; }
+    }
+
+    /* ── New Document Screen ─────────────────────────────────────────────────── */
+    #newDocumentScreen {
+        display: none;
+        max-width: 620px;
+        margin: 0 auto;
+        padding: 40px 24px;
+        animation: nd-fadein 0.2s ease;
+    }
+
+    @@keyframes nd-fadein {
+        from { opacity: 0; transform: translateY(10px); }
+        to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .nd-back-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.85rem;
+        color: var(--text-muted, #6c757d);
+        background: none;
+        border: none;
+        cursor: pointer;
+        padding: 0;
+        margin-bottom: 28px;
+        transition: color 0.15s;
+    }
+
+    .nd-back-btn:hover { color: var(--text, #212529); }
+
+    .nd-template-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: var(--primary-light, #e7f1ff);
+        color: var(--primary, #0d6efd);
+        border-radius: 20px;
+        padding: 4px 14px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        margin-bottom: 20px;
+    }
+
+    .nd-title {
+        font-size: 1.5rem;
+        font-weight: 700;
+        margin-bottom: 6px;
+    }
+
+    .nd-subtitle {
+        font-size: 0.9rem;
+        color: var(--text-muted, #6c757d);
+        margin-bottom: 32px;
+    }
+
+    .nd-form-group {
+        margin-bottom: 20px;
+    }
+
+    .nd-form-label {
+        display: block;
+        font-weight: 600;
+        font-size: 0.9rem;
+        margin-bottom: 6px;
+    }
+
+    .nd-form-label .nd-required {
+        color: var(--error-color);
+        margin-inline-start: 2px;
+    }
+
+    .nd-form-hint {
+        font-size: 0.78rem;
+        color: var(--text-muted, #6c757d);
+        margin-top: 4px;
+    }
+
+    .nd-form-input {
+        width: 100%;
+        padding: 10px 14px;
+        border: 1px solid var(--border-color, #dee2e6);
+        border-radius: 8px;
+        font-size: 0.95rem;
+        background: var(--surface, #fff);
+        color: var(--text, #212529);
+        transition: border-color 0.15s, box-shadow 0.15s;
+        box-sizing: border-box;
+    }
+
+    .nd-form-input:focus {
+        outline: none;
+        border-color: var(--primary-color);
+        box-shadow: var(--shadow-focus);
+    }
+
+    .nd-form-textarea {
+        resize: vertical;
+        min-height: 90px;
+    }
+
+    .nd-actions {
+        display: flex;
+        gap: 12px;
+        margin-top: 28px;
+    }
+
+    .nd-divider {
+        border: none;
+        border-top: 1px solid var(--border-color, #dee2e6);
+        margin: 24px 0;
+    }
+
+    /* ── Thinking Overlay — shown during AI generation ──────────────────────── */
+    #thinkingOverlay {
+        display: none;
+        position: absolute;
+        inset: 0;
+        background: var(--surface, #fff);
+        z-index: 10;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 24px;
+        padding: 40px;
+    }
+
+    #thinkingOverlay.active {
+        display: flex;
+    }
+
+    .thinking-icon {
+        position: relative;
+        width: 80px;
+        height: 80px;
+    }
+
+    .thinking-icon-circle {
+        width: 80px;
+        height: 80px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: thinking-pulse 2s ease-in-out infinite;
+    }
+
+    .thinking-icon-circle i {
+        font-size: 32px;
+        color: var(--primary, #0d6efd);
+    }
+
+    @@keyframes thinking-pulse {
+        0%, 100% { transform: scale(1); opacity: 1; }
+        50% { transform: scale(1.08); opacity: 0.85; }
+    }
+
+    .thinking-status {
+        text-align: center;
+        max-width: 400px;
+    }
+
+    .thinking-status-text {
+        font-size: 1rem;
+        font-weight: 600;
+        color: var(--text, #212529);
+        margin-bottom: 8px;
+        min-height: 1.5em;
+        transition: opacity 0.3s;
+    }
+
+    .thinking-status-sub {
+        font-size: 0.82rem;
+        color: var(--text-muted, #6c757d);
+    }
+
+    .thinking-dots {
+        display: flex;
+        gap: 6px;
+        justify-content: center;
+        margin-top: 16px;
+    }
+
+    .thinking-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--primary, #0d6efd);
+        animation: thinking-dot-bounce 1.4s ease-in-out infinite;
+    }
+
+    .thinking-dot:nth-child(2) { animation-delay: 0.16s; }
+    .thinking-dot:nth-child(3) { animation-delay: 0.32s; }
+
+    @@keyframes thinking-dot-bounce {
+        0%, 80%, 100% { transform: scale(0.6); opacity: 0.4; }
+        40% { transform: scale(1); opacity: 1; }
+    }
+
+    .thinking-steps {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        margin-top: 20px;
+        width: 100%;
+        max-width: 320px;
+    }
+
+    .thinking-step {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 0.82rem;
+        color: var(--text-muted, #6c757d);
+        transition: color 0.3s, opacity 0.3s;
+        opacity: 0.5;
+    }
+
+    .thinking-step.active {
+        color: var(--primary, #0d6efd);
+        font-weight: 600;
+        opacity: 1;
+    }
+
+    .thinking-step.done {
+        color: #198754;
+        opacity: 0.8;
+    }
+
+    .thinking-step-icon {
+        width: 20px;
+        text-align: center;
+        flex-shrink: 0;
+    }
+
+    /* ── Responsive ────────────────────────────────────────────────────────────── */
+    @@media (max-width: 768px) {
+        #wizardContainer { flex-direction: column; }
+        #wizardRail {
+            width: 100%;
+            height: auto;
+            border-inline-end: none;
+            border-bottom: 1px solid var(--border-color, #e0e0e0);
+            flex-direction: row;
+            flex-wrap: wrap;
+            padding: 8px;
+        }
+        .wizard-rail-header, .wizard-progress-bar-wrap { display: none; }
+        .section-item { flex: 0 0 auto; width: auto; }
+        .section-summary-card { display: none; } /* Hide summary cards on mobile rail */
+    }
+</style>
+
+@* Main Document Area *@
+<div class="main-document">
+    <div class="document-header">
+        <h1 class="welcome-title" id="documentTitle">مرحباً بك في مولد الوثائق الذكي</h1>
+        <p class="welcome-subtitle" id="documentSubtitle">اختر قالب وثيقة من القائمة الجانبية للبدء في إنشاء وثيقة احترافية</p>
+    </div>
+
+    @* Welcome Content — minimal empty state *@
+    <div class="welcome-content" id="welcomeContent">
+        @* Header row *@
+        <div class="wc-header">
+            <div>
+                <h2 class="wc-title">مرحباً، <span class="wc-title-name">@ViewBag.UserName</span></h2>
+                <p class="wc-sub">ما الوثيقة التي تريد إنشاءها اليوم؟</p>
+            </div>
+            <button class="ws-start-btn" onclick="documentApp.showNewDocumentScreen()">
+                <i class="fas fa-plus"></i> وثيقة جديدة
+            </button>
+        </div>
+
+        @* Section label *@
+        <div class="wc-section-label" id="wcSectionLabel" style="display:none;">الوثائق الأخيرة</div>
+
+        @* Recent sessions grid — populated by JS *@
+        <div id="welcomeSessionsGrid" class="wc-grid">
+            @* Filled by renderWelcomeSessions() *@
+        </div>
+
+        @* Empty state — shown when no sessions *@
+        <div class="ws-empty" id="welcomeEmptyState" style="display:none;">
+            <div class="ws-icon"><i class="fas fa-file-alt"></i></div>
+            <h3 class="ws-title" style="font-size:1.1rem;">لا توجد وثائق بعد</h3>
+            <p class="ws-sub">ابدأ بإنشاء وثيقتك الأولى بالنقر على الزر أعلاه</p>
+        </div>
+    </div>
+
+    @* ── New Document Screen — full-page form replacing the modal ──────────── *@
+    <div id="newDocumentScreen">
+        <button class="nd-back-btn" id="ndBackBtn">
+            <i class="fas fa-arrow-right"></i>الرجوع
+        </button>
+
+        <h2 class="nd-title">وثيقة جديدة</h2>
+        <p class="nd-subtitle">اختر نوع الوثيقة وأدخل بيانات المشروع وسيقوم الذكاء الاصطناعي بإعداد المسودة الأولية</p>
+
+        <hr class="nd-divider">
+
+        <div class="nd-form-group">
+            <label class="nd-form-label" for="ndTemplateSelect">
+                نوع الوثيقة <span class="nd-required">*</span>
+            </label>
+            <select class="nd-form-input" id="ndTemplateSelect" dir="rtl">
+                <option value="">— اختر نوع الوثيقة —</option>
+            </select>
+        </div>
+
+        <div class="nd-form-group">
+            <label class="nd-form-label" for="ndProjectNameInput">
+                اسم المشروع <span class="nd-required">*</span>
+            </label>
+            <input type="text" class="nd-form-input" id="ndProjectNameInput"
+                   placeholder="مثال: نظام إدارة الموارد البشرية" dir="rtl" autocomplete="off">
+        </div>
+
+        <div class="nd-form-group">
+            <label class="nd-form-label" for="ndBriefInput">
+                صف بإيجاز ما يقدمه هذا النظام أو الخدمة
+            </label>
+            <textarea class="nd-form-input nd-form-textarea" id="ndBriefInput" dir="rtl"
+                placeholder="مثال: خدمة تسجيل تطبيقات التوصيل — تشمل تقديم الطلب ودراسته وإصدار الشهادة. المستخدمون الرئيسيون: مقدم الطلب، المدير، الدارس."></textarea>
+            <p class="nd-form-hint">كلما وصفت أكثر، كان المحتوى المقترح أدق وأفضل</p>
+        </div>
+
+        <div class="nd-actions">
+            <button class="btn btn-primary btn-lg" id="ndStartBtn" style="padding-inline: 32px;">
+                <i class="fas fa-magic" style="margin-inline-end: 8px;"></i>ابدأ الإنشاء
+            </button>
+            <button class="btn btn-outline-secondary btn-lg" id="ndCancelBtn">إلغاء</button>
+        </div>
+    </div>
+
+    @* ── Wizard Container — shown while building a document ─────────────────── *@
+    <div id="wizardContainer" style="display: none; position: relative;">
+
+        @* Thinking Overlay — shown during AI generation *@
+        <div id="thinkingOverlay">
+            <div class="thinking-icon">
+                <div class="thinking-icon-circle">
+                    <i class="fas fa-brain"></i>
+                </div>
+            </div>
+            <div class="thinking-status">
+                <div class="thinking-status-text" id="thinkingStatusText">جارٍ تحليل متطلبات المشروع...</div>
+                <div class="thinking-status-sub">يقوم الذكاء الاصطناعي بإعداد محتوى مقترح لكل قسم</div>
+            </div>
+            <div class="thinking-dots">
+                <div class="thinking-dot"></div>
+                <div class="thinking-dot"></div>
+                <div class="thinking-dot"></div>
+            </div>
+            <div class="thinking-steps" id="thinkingSteps">
+                <div class="thinking-step active" data-step="analyze">
+                    <span class="thinking-step-icon"><i class="fas fa-search"></i></span>
+                    <span>تحليل متطلبات المشروع</span>
+                </div>
+                <div class="thinking-step" data-step="structure">
+                    <span class="thinking-step-icon"><i class="fas fa-sitemap"></i></span>
+                    <span>بناء هيكل الوثيقة</span>
+                </div>
+                <div class="thinking-step" data-step="generate">
+                    <span class="thinking-step-icon"><i class="fas fa-pen-fancy"></i></span>
+                    <span>إنشاء المحتوى المقترح</span>
+                </div>
+                <div class="thinking-step" data-step="review">
+                    <span class="thinking-step-icon"><i class="fas fa-check-double"></i></span>
+                    <span>مراجعة جودة المحتوى</span>
+                </div>
+            </div>
+        </div>
+
+        @* Left: Section navigation rail *@
+        <div id="wizardRail">
+            <div class="wizard-rail-header">أقسام الوثيقة</div>
+            <div class="wizard-progress-bar-wrap">
+                <div class="wizard-progress-bar-fill" id="wizardProgressFill"></div>
+            </div>
+            <div id="sectionList">
+                @* Section items rendered by JS renderWizard() *@
+            </div>
+        </div>
+
+        @* Right: Tab bar + content area *@
+        <div id="wizardContent">
+
+            @* Tab bar *@
+            <div class="wizard-tab-bar">
+                <button class="wizard-tab-btn active" id="tabBtnInput" onclick="switchTab('input')">
+                    <i class="fas fa-edit me-1"></i>الإدخال
+                </button>
+                <button class="wizard-tab-btn" id="tabBtnPreview" onclick="switchTab('preview')">
+                    <i class="fas fa-eye me-1"></i>المعاينة
+                    <span class="preview-badge" id="previewBadge"></span>
+                </button>
+            </div>
+
+            @* Input Tab Panel *@
+            <div class="tab-panel active" id="inputTabPanel">
+                @* Section form or read-only view rendered by JS *@
+            </div>
+
+            @* Preview Tab Panel *@
+            <div class="tab-panel" id="previewTabPanel">
+                <div id="previewDocumentContent" class="preview-document-content">
+                    <div class="text-center text-muted py-5">
+                        <i class="fas fa-file-alt fa-3x mb-3" style="opacity:0.3;"></i>
+                        <p>ستظهر معاينة الوثيقة هنا بعد تقديم القسم الأول</p>
+                    </div>
+                </div>
+            </div>
+
+            @* Review &amp; Finalize Screen — shown as last step *@
+            <div id="reviewScreen">
+                @* Rendered by JS when all sections are complete *@
+            </div>
+
+        </div>
+    </div>
+
+    @* Document Preview — shown after finalization (existing flow) *@
+    <div class="document-preview" id="documentPreview" style="display: none;">
+        <div class="preview-header">
+            <h3>معاينة الوثيقة النهائية</h3>
+            <div class="preview-actions">
+                <button class="btn btn-secondary" onclick="editDocument()">تعديل</button>
+                <button class="btn btn-primary" onclick="downloadDocument()">تحميل</button>
+                <button class="btn btn-success" onclick="saveToBookmarks()">حفظ في المفضلة</button>
+                <button class="btn btn-info" onclick="triggerQualityReview()" id="reviewBtn">
+                    <i class="fas fa-chart-bar"></i> مراجعة الجودة
+                </button>
+            </div>
+        </div>
+        <div class="preview-content" id="previewContent">
+            @* Final document preview *@
+        </div>
+    </div>
+
+    @* Quality Dashboard Panel *@
+    <div class="quality-dashboard" id="qualityDashboard" style="display: none;">
+        <div class="quality-header">
+            <h3><i class="fas fa-chart-bar"></i> لوحة جودة الوثيقة</h3>
+            <button class="btn btn-sm btn-secondary" onclick="hideQualityDashboard()">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <div id="qualityReviewProgress" style="display: none;">
+            <div class="quality-loading">
+                <i class="fas fa-spinner fa-spin"></i>
+                <span>جارٍ مراجعة الوثيقة...</span>
+            </div>
+        </div>
+
+        <div id="qualityScores" style="display: none;">
+            <div class="quality-overall">
+                <div class="quality-score-circle" id="overallScoreCircle">
+                    <span id="overallScoreValue">—</span>
+                </div>
+                <div class="quality-overall-label">الدرجة الإجمالية</div>
+                <div class="quality-reviewed-at" id="qualityReviewedAt"></div>
+            </div>
+
+            <div class="quality-dimensions">
+                <div class="quality-dimension-item">
+                    <span class="dimension-label">الاكتمال</span>
+                    <div class="dimension-bar-track"><div class="dimension-bar" id="bar-completeness"></div></div>
+                    <span class="dimension-value" id="val-completeness">—</span>
+                </div>
+                <div class="quality-dimension-item">
+                    <span class="dimension-label">الاتساق</span>
+                    <div class="dimension-bar-track"><div class="dimension-bar" id="bar-consistency"></div></div>
+                    <span class="dimension-value" id="val-consistency">—</span>
+                </div>
+                <div class="quality-dimension-item">
+                    <span class="dimension-label">الوضوح</span>
+                    <div class="dimension-bar-track"><div class="dimension-bar" id="bar-clarity"></div></div>
+                    <span class="dimension-value" id="val-clarity">—</span>
+                </div>
+                <div class="quality-dimension-item">
+                    <span class="dimension-label">أفضل الممارسات</span>
+                    <div class="dimension-bar-track"><div class="dimension-bar" id="bar-bestpractice"></div></div>
+                    <span class="dimension-value" id="val-bestpractice">—</span>
+                </div>
+            </div>
+
+            <div class="quality-section" id="qualityContradictions">
+                <h4><i class="fas fa-exclamation-triangle text-warning"></i> التناقضات</h4>
+                <ul id="contradictionsList" class="quality-list"></ul>
+            </div>
+            <div class="quality-section" id="qualityGaps">
+                <h4><i class="fas fa-search text-info"></i> الثغرات</h4>
+                <ul id="gapsList" class="quality-list"></ul>
+            </div>
+            <div class="quality-section" id="qualityRecommendations">
+                <h4><i class="fas fa-lightbulb text-success"></i> التوصيات</h4>
+                <ul id="recommendationsList" class="quality-list"></ul>
+            </div>
+        </div>
+    </div>
+</div>

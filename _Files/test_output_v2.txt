@@ -1,0 +1,122 @@
+====================================================================================================
+  FULL-CYCLE AI BRD GENERATION TEST v3
+  DB: DynamicDocumentsAssistant10  |  Template: 9  |  Session: AI_FULL_TEST_V3_2026_03_25
+  n8n: http://localhost:5678  |  Original: BRS - تسجيل تطبيقات التوصيل v0.1.docx
+====================================================================================================
+
+====================================================================================================
+  PHASE 0: Extracting original BRS document
+====================================================================================================
+  Paragraphs: 36  |  Tables: 51
+  Procedures mentioned: 4
+  Activity tables: 36
+  Role tables: 0
+  Term tables: 1
+
+====================================================================================================
+  [PASS] PHASE 0: Original BRS Extraction
+====================================================================================================
+  Paragraphs: 36  Tables: 51  Procedures: 4
+
+  [OK] SQL Server connected.
+
+
+====================================================================================================
+  [PASS] TEST 1: Template Structure
+====================================================================================================
+  Sections: 5  (expected: 5)
+    [1] BASIC_INFO                المعلومات الأساسية             (4 fields)
+    [2] GENERAL_INTRO             مقدمة عامة                     (7 fields)
+    [3] USER_ROLES                أدوار المستخدمين               (1 fields)
+    [4] BUSINESS_PROCESSES        إجراءات العمل                  (1 fields)
+    [5] MESSAGES                  الرسائل                        (2 fields)
+
+  Fields:
+    BASIC_INFO             PROJECT_TITLE                Textarea           AI
+    BASIC_INFO             CHANGE_LOG                   StructuredList     AI
+    BASIC_INFO             REVIEW_LIST                  StructuredList     AI
+    BASIC_INFO             APPROVAL_LIST                StructuredList     AI
+    GENERAL_INTRO          BUSINESS_NEED                Textarea           AI
+    GENERAL_INTRO          DOCUMENT_SCOPE               Textarea           AI
+    GENERAL_INTRO          OBJECTIVES                   List               AI
+    GENERAL_INTRO          REFERENCES                   Textarea           AI
+    GENERAL_INTRO          ASSUMPTIONS                  List               AI
+    GENERAL_INTRO          OUT_OF_SCOPE                 List               AI
+    GENERAL_INTRO          TERMS_DEFINITIONS            TermsStructure     AI
+    USER_ROLES             USER_ROLES_TABLE             StructuredList     AI
+    BUSINESS_PROCESSES     BUSINESS_PROCESSES_LIST      Textarea           AI
+    MESSAGES               MESSAGE_NOTES                Textarea           AI
+    MESSAGES               MESSAGES_TABLE               MessageStructure   AI
+
+
+  Testing brief-to-document via n8n webhook directly...
+  Brief length: 753 chars
+
+====================================================================================================
+  [PASS] TEST 2: Brief-to-Document AI Generation (Phase 1)
+====================================================================================================
+  HTTP Status: 200
+  Response size: 18667 bytes
+  Time: 93.0s
+
+  Parsed sections: ['BASIC_INFO', 'GENERAL_INTRO', 'USER_ROLES', 'BUSINESS_PROCESSES', 'MESSAGES']
+  Fields extracted: 15
+    PROJECT_TITLE                    34c  (منصة تسجيل تطبيقات خدمات التوصيل)
+    CHANGE_LOG                      315c  | النسخة | تم التحليل بواسطة | تاريخ التسليم | الحالة | ملاحظات | | --- | --- | ...
+    REVIEW_LIST                     247c  | الاسم | التاريخ | التوقيع | ملاحظات | | --- | --- | --- | --- | | أ / سارة إبر...
+    APPROVAL_LIST                   197c  | الاسم | التاريخ | التوقيع | ملاحظات | | --- | --- | --- | --- | | م / فيصل الغ...
+    BUSINESS_NEED                  2138c  ## تعريف حاجة العمل  في ظل النمو المتسارع لقطاع خدمات التوصيل والتطبيقات المرتبط...
+    DOCUMENT_SCOPE                  350c  ## نطاق الوثيقة  تحدد هذه الوثيقة متطلبات العمل الخاصة بـ "خدمة تسجيل تطبيقات ال...
+    OBJECTIVES                      961c  ## الأهداف  1. إنشاء منصة إلكترونية مركزية وموحدة لتلقي ومعالجة طلبات تسجيل تطبي...
+    REFERENCES                      460c  ## المراجع  1. وثيقة اللوائح التنظيمية لخدمات التوصيل الصادرة عن هيئة الاتصالات ...
+    ASSUMPTIONS                     531c  ## الافتراضات  1. جاهزية وتوافر واجهات برمجة التطبيقات (APIs) الخاصة بمنصة النفا...
+    OUT_OF_SCOPE                    553c  ## خارج نطاق العمل  1. لا يشمل نطاق العمل تطوير أو إدارة تطبيقات التوصيل الخاصة ...
+    TERMS_DEFINITIONS               809c  ## المصطلحات والتعاريف  | المصطلح | التعريف | | --- | --- | | الهيئة | هيئة الات...
+    USER_ROLES_TABLE               1799c  # أدوار المستخدمين  | الدور | # | وحدات العمل والوظائف الخاصة | | --- | --- | --...
+    BUSINESS_PROCESSES_LIST        7402c  # إجراءات العمل  ## 1. تقديم طلب تسجيل تطبيق توصيل  | رمز النشاط: BP001 | عنوان ...
+    MESSAGE_NOTES                   418c  # الرسائل  • يجب توحيد صيغة وأكواد الرسائل على مستوى النظام لضمان الاتساق وسهولة...
+    MESSAGES_TABLE                 1201c  | الرمز | النص | النوع | القناة | | --- | --- | --- | --- | | MSG01 | تم استلام ...
+
+
+====================================================================================================
+  [FAIL] TEST 3: Create Session + Populate Fields
+====================================================================================================
+  ERROR: ('23000', "[23000] [Microsoft][ODBC Driver 17 for SQL Server][SQL Server]Violation of PRIMARY KEY constraint 'PK_Sessions'. Cannot insert duplicate key in object 'dbo.Sessions'. The duplicate key value is (AI_FULL_TEST_V3_2026_03_25). (2627) (SQLExecDirectW); [23000] [Microsoft][ODBC Driver 17 for SQL Server][SQL Server]The statement has been terminated. (3621)")
+Traceback (most recent call last):
+  File "d:\Apps\AiGeneratorApp\_Files\full_cycle_ai_test.py", line 500, in run_tests
+    cursor.execute("""
+pyodbc.IntegrityError: ('23000', "[23000] [Microsoft][ODBC Driver 17 for SQL Server][SQL Server]Violation of PRIMARY KEY constraint 'PK_Sessions'. Cannot insert duplicate key in object 'dbo.Sessions'. The duplicate key value is (AI_FULL_TEST_V3_2026_03_25). (2627) (SQLExecDirectW); [23000] [Microsoft][ODBC Driver 17 for SQL Server][SQL Server]The statement has been terminated. (3621)")
+
+
+  [FATAL] Cannot continue.
+
+====================================================================================================
+  FINAL TEST SUMMARY
+====================================================================================================
+
+  Total Tests:  4
+  Passed:       3
+  Failed:       1
+  Pass Rate:    75.0%
+
+  Test                                                              Result  
+  ----------------------------------------------------------------- --------
+  PHASE 0: Original BRS Extraction                                  [PASS]
+  TEST 1: Template Structure                                        [PASS]
+  TEST 2: Brief-to-Document AI Generation (Phase 1)                 [PASS]
+  TEST 3: Create Session + Populate Fields                          [FAIL]
+
+  AI GENERATION STATS:
+    Phase 1 (Brief-to-Doc):  0 fields generated from brief
+    Phase 2 (Per-field):     0 fields enhanced by AI
+    Total AI coverage:       0 AI touches
+
+====================================================================================================
+  SYSTEM CAPABILITY VERDICT
+====================================================================================================
+
+  VERDICT: SYSTEM IS MOSTLY FUNCTIONAL (75% pass rate)
+
+  Core capabilities work. 1 test(s) need attention.
+
+====================================================================================================

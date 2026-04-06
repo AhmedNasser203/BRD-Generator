@@ -1,0 +1,467 @@
+{
+  "name": "Document AI Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "document-field-processor",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "74e81efe-bd8b-4aea-aef5-dd6cab8015eb",
+      "name": "Webhook Start",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        288
+      ],
+      "webhookId": "document-generator-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const requestData = $json.body;\n\nconst sessionId = requestData.sessionId;\nconst displayName = requestData.displayName;\nconst fieldValue = requestData.fieldValue;\nconst fieldPrompt = requestData.prompt;\nconst processingType = requestData.dataProcessingTypeId || 2;\nconst projectName = requestData.projectName || '';\nconst documentType = requestData.documentType || 'Business Requirements Specification';\nconst modelHint = requestData.modelHint || 'light';\n\n// Context fields from server (cross-field awareness)\nconst previousFields = requestData.previousFields || [];\nconst sameSectionFields = previousFields.filter(f => f.isSameSection);\nconst otherSectionFields = previousFields.filter(f => !f.isSameSection);\n\nreturn {\n  sessionId,\n  displayName,\n  fieldValue,\n  prompt: fieldPrompt,\n  processingType,\n  projectName,\n  documentType,\n  modelHint,\n  previousFields,\n  sameSectionFields,\n  otherSectionFields,\n  timestamp: new Date().toISOString()\n};"
+      },
+      "id": "2417f81c-435e-45d6-962f-3b605177fa33",
+      "name": "Data Analyzer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -912,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build BRD-aware system prompt from session context + per-field expert prompt\nconst data = $json;\n\nconst sameSection = (data.sameSectionFields || [])\n  .map(f => `[${f.fieldDisplayName}]: ${(f.aiEnhancedValue || f.fieldValue || '').substring(0, 300)}`)\n  .join('\\n');\n\nconst otherSections = (data.otherSectionFields || [])\n  .map(f => `[${f.sectionName} > ${f.fieldDisplayName}]: ${(f.aiEnhancedValue || f.fieldValue || '').substring(0, 200)}`)\n  .join('\\n');\n\n// Combine: expert field prompt (from DB) + BRD context + cross-field awareness\nconst fieldPrompt = data.prompt || '';\n\nconst systemPrompt = `أنت محلل أعمال خبير متخصص في كتابة وثائق متطلبات الأعمال (BRD/BRS) باللغة العربية.\n\nنوع الوثيقة: ${data.documentType || 'وثيقة متطلبات الأعمال'}\nالمشروع: ${data.projectName || 'غير محدد'}\nالحقل الحالي: ${data.displayName}\n\n${fieldPrompt ? '--- تعليمات خاصة بهذا الحقل ---\\n' + fieldPrompt + '\\n' : ''}\n--- الحقول المكتملة في نفس القسم ---\n${sameSection || '(لا يوجد بعد)'}\n\n--- الحقول المكتملة في أقسام أخرى (ملخص) ---\n${otherSections || '(لا يوجد بعد)'}\n\nمهمتك:\n1. حسّن محتوى الحقل ليتوافق مع معايير BRD المهنية\n2. تحقق من عدم وجود تناقضات مع الحقول السابقة\n3. حوّل المتطلبات الغامضة إلى معايير SMART قابلة للقياس\n4. اكتب بالعربية الفصحى المهنية\n\nأرجع JSON بهذا التنسيق:\n\\`\\`\\`json\n{\n  \"enhancedValue\": \"<المحتوى المحسّن>\",\n  \"contradictions\": [{\"conflictingField\": \"<اسم الحقل>\", \"description\": \"<وصف التناقض>\", \"severity\": \"low|medium|high\"}],\n  \"suggestions\": [\"<اقتراح تحسين 1>\", \"<اقتراح تحسين 2>\"]\n}\n\\`\\`\\``;\n\nreturn {\n  ...data,\n  systemPrompt\n};"
+      },
+      "id": "15833993-d4ee-4809-9885-9a50e53b1b95",
+      "name": "Context Builder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ parseInt($input.first().json.processingType) }}",
+              "value2": "={{ parseInt(2) }}"
+            }
+          ]
+        }
+      },
+      "id": "b562dafd-ec0d-4e67-9af6-8dba5d359107",
+      "name": "Processing Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.modelHint }}",
+              "value2": "heavy"
+            }
+          ]
+        }
+      },
+      "id": "c746646b-fbae-41e3-9042-d375cbc90ec5",
+      "name": "Model Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -256,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.fieldValue }}",
+        "options": {
+          "systemMessage": "={{ $json.systemPrompt }}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        0,
+        0
+      ],
+      "id": "6aef49dc-f434-4b96-bca8-4f9c70ca1af6",
+      "name": "AI Heavy (Complex Fields)",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-2.5-pro",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        32,
+        176
+      ],
+      "id": "151f5114-4f0d-41b4-a526-54192245a20e",
+      "name": "Heavy Model (Gemini 2.5 Pro)",
+      "credentials": {
+        "openRouterApi": {
+          "id": "fKwx8GCiuqDj7qVQ",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.fieldValue }}",
+        "options": {
+          "systemMessage": "={{ $json.systemPrompt }}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        0,
+        304
+      ],
+      "id": "79f42b3f-4a23-4fd9-a004-cc75d1458d90",
+      "name": "AI Light (Simple Fields)",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-2.0-flash-001",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        32,
+        480
+      ],
+      "id": "5aed0efb-d9fb-4666-acfc-9bfdfb27683c",
+      "name": "Light Model (Gemini 2.0 Flash)",
+      "credentials": {
+        "openRouterApi": {
+          "id": "fKwx8GCiuqDj7qVQ",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\n// Simple pass-through: return the field value as output\nconst output = (data.fieldValue || '').trim();\n\nreturn {\n  ...data,\n  output,\n  processingMethod: 'simple_formatting',\n  enhancementApplied: false\n};"
+      },
+      "id": "5fa7dcf1-b394-4c43-b471-9caa9043cc6f",
+      "name": "Simple Text Processor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI agent errored — return the original field value so the system doesn't lose data\nconst data = $json;\nconst errorMsg = data.error?.message || data.errorMessage || 'AI agent failed';\n\nreturn {\n  success: false,\n  output: data.fieldValue || '',\n  contradictions: [],\n  suggestions: [],\n  metadata: {\n    modelHint: data.modelHint || 'unknown',\n    error: errorMsg,\n    timestamp: new Date().toISOString()\n  }\n};"
+      },
+      "id": "536220d1-4397-4200-b5ca-c92287121894",
+      "name": "Handle AI Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst data = items[0].json;\n\n// Parse AI response: extract enhanced value, contradictions, suggestions\nlet outputText = data.output || '';\nlet contradictions = [];\nlet suggestions = [];\n\ntry {\n  // Try to parse JSON from AI output (may be wrapped in code blocks)\n  let jsonStr = outputText;\n  const jsonMatch = outputText.match(/```json([\\s\\S]*?)```/);\n  if (jsonMatch) {\n    jsonStr = jsonMatch[1].trim();\n  }\n  \n  // Try to find JSON object in the response\n  const braceStart = jsonStr.indexOf('{');\n  if (braceStart >= 0) {\n    jsonStr = jsonStr.substring(braceStart);\n    const parsed = JSON.parse(jsonStr);\n    outputText = parsed.enhancedValue || parsed.output || outputText;\n    contradictions = parsed.contradictions || [];\n    suggestions = parsed.suggestions || [];\n  }\n} catch(e) {\n  // Output is plain text — keep as-is\n}\n\nconst response = {\n  success: true,\n  output: outputText,\n  contradictions,\n  suggestions,\n  metadata: {\n    modelHint: data.modelHint || 'unknown',\n    timestamp: new Date().toISOString()\n  }\n};\n\nreturn response;"
+      },
+      "id": "812d443a-58be-4893-b6a1-74ea6a49a74d",
+      "name": "Response Merger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "810c3c67-bac4-4b72-8e95-8de97d8b1e59",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        544,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "document-complete-generator",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -928,
+        720
+      ],
+      "id": "a28ff7ec-9733-4a9d-9972-1f073eab9498",
+      "name": "Webhook",
+      "webhookId": "0bb0f56b-3250-40db-a161-45d554f0d898"
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  success: true,\n  output: 'Document generated successfully',\n  metadata: { timestamp: new Date().toISOString() }\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        720
+      ],
+      "id": "4d718e5f-0d12-44f4-ab76-84247fd43bf5",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "7319b4db-8c55-4d49-ab30-0cae34212a13",
+      "name": "Webhook Response 2",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        720
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook Start": {
+      "main": [
+        [
+          {
+            "node": "Data Analyzer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Data Analyzer": {
+      "main": [
+        [
+          {
+            "node": "Context Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context Builder": {
+      "main": [
+        [
+          {
+            "node": "Processing Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Processing Router": {
+      "main": [
+        [
+          {
+            "node": "Model Router",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Simple Text Processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model Router": {
+      "main": [
+        [
+          {
+            "node": "AI Heavy (Complex Fields)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Light (Simple Fields)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Heavy (Complex Fields)": {
+      "main": [
+        [
+          {
+            "node": "Response Merger",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Light (Simple Fields)": {
+      "main": [
+        [
+          {
+            "node": "Response Merger",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle AI Error": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Text Processor": {
+      "main": [
+        [
+          {
+            "node": "Response Merger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Merger": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Heavy Model (Gemini 2.5 Pro)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Heavy (Complex Fields)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Light Model (Gemini 2.0 Flash)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Light (Simple Fields)",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response 2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "904dc56e-d461-4d22-9c15-c28998f173b2",
+  "meta": {
+    "instanceId": "e15a9b1431eb35095e874232848e786d69a49e0b93f8efbc687cc28f88249d92"
+  },
+  "id": "O6lEMougJwRTDDVf",
+  "tags": [
+    {
+      "updatedAt": "2026-03-11T11:24:53.709Z",
+      "createdAt": "2026-03-11T11:24:53.709Z",
+      "id": "CEm8755XeZM0A7ik",
+      "name": "Document Generation"
+    }
+  ]
+}

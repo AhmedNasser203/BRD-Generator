@@ -1,0 +1,267 @@
+{
+  "name": "Starter-Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "brief-to-document",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1c411b3d-b9ea-40ec-b8d6-4e66d4328ee0",
+      "name": "Webhook - Brief Input",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1008,
+        176
+      ],
+      "webhookId": "brief-to-document-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and validate input from webhook body\nconst body = $json.body || $json;\nconst brief = body.brief || '';\nconst instructions = body.instructions || '';\nconst templateStructure = body.templateStructure || {};\nconst modelHint = body.modelHint || 'heavy';\n\nif (!brief || brief.length < 5) {\n  return {\n    brief: '',\n    instructions: '',\n    modelHint,\n    templateStructure: '{}',\n    error: 'Brief text is empty or too short',\n    hasError: true\n  };\n}\n\nreturn {\n  brief,\n  instructions,\n  modelHint,\n  templateStructure: typeof templateStructure === 'string' ? templateStructure : JSON.stringify(templateStructure),\n  hasError: false\n};"
+      },
+      "id": "ed331ed8-b473-4b77-b0e4-e4ede24e45fa",
+      "name": "Parse Brief Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=الوصف:\n{{ $json.brief }}\n\nهيكل القالب:\n{{ $json.templateStructure }}\n\nأنشئ وثيقة متطلبات أعمال كاملة بصيغة JSON.\nيجب أن يكون الرد JSON فقط بدون أي نص إضافي.\nابدأ الرد مباشرة بـ { ولا تستخدم ``` أو أي غلاف آخر.",
+        "options": {
+          "systemMessage": "={{ $json.instructions }}",
+          "maxIterations": 1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -336,
+        -48
+      ],
+      "id": "19ff65f5-e6ff-4607-b9c2-47e25c76cd10",
+      "name": "AI Generate BRD",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "google/gemini-2.5-pro",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        -288,
+        208
+      ],
+      "id": "0f491a6f-94a1-4acc-98dd-bd554bf57c7d",
+      "name": "Heavy Model (Gemini 2.5 Pro)",
+      "credentials": {
+        "openRouterApi": {
+          "id": "fKwx8GCiuqDj7qVQ",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\n// Extract the AI output text\nlet outputText = data.output || data.text || '';\n\nif (!outputText || outputText.trim().length === 0) {\n  // AI returned empty — return error response\n  return {\n    success: false,\n    output: '',\n    error: 'AI agent returned empty response. Check OpenRouter credits/rate limits.'\n  };\n}\n\n// Clean up: remove markdown code block wrappers if present\nlet cleaned = outputText.trim();\nif (cleaned.startsWith('```json')) cleaned = cleaned.substring(7);\nelse if (cleaned.startsWith('```')) cleaned = cleaned.substring(3);\nif (cleaned.endsWith('```')) cleaned = cleaned.slice(0, -3);\ncleaned = cleaned.trim();\n\n// Find the JSON object\nconst braceStart = cleaned.indexOf('{');\nif (braceStart > 0) cleaned = cleaned.substring(braceStart);\n\n// Validate it's parseable JSON\ntry {\n  JSON.parse(cleaned);\n  return { success: true, output: cleaned, error: '' };\n} catch (e) {\n  // Return as-is — the C# side has its own JSON extraction logic\n  return { success: true, output: cleaned, error: 'Response may not be valid JSON: ' + e.message };\n}"
+      },
+      "id": "90a254c6-c6e3-4415-a6c4-4d20b116ad07",
+      "name": "Clean AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI agent errored out — return structured error so C# can handle it\nconst errorMessage = $json.error?.message || $json.errorMessage || 'AI agent failed - check n8n execution logs';\n\nreturn {\n  success: false,\n  output: '',\n  error: errorMessage\n};"
+      },
+      "id": "701ff516-cd73-4c63-ae09-72a36a28934b",
+      "name": "Handle AI Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        48,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Input validation failed\nreturn {\n  success: false,\n  output: '',\n  error: $json.error || 'Invalid input'\n};"
+      },
+      "id": "cf5d7e3e-8bc6-491d-a70f-8b37fe9ec361",
+      "name": "Validation Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -384,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "31fc686d-de36-44a4-bffb-38c2016bd71f",
+      "name": "Respond with BRD",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        272,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.hasError }}",
+              "value2": "={{ true }}"
+            }
+          ]
+        }
+      },
+      "id": "c04f5ea6-72b4-4c1b-af06-efda196c7588",
+      "name": "Has Error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -608,
+        16
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Brief Input": {
+      "main": [
+        [
+          {
+            "node": "Parse Brief Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Brief Input": {
+      "main": [
+        [
+          {
+            "node": "Has Error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Generate BRD": {
+      "main": [
+        [
+          {
+            "node": "Clean AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean AI Response": {
+      "main": [
+        [
+          {
+            "node": "Respond with BRD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle AI Error": {
+      "main": [
+        [
+          {
+            "node": "Respond with BRD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validation Error": {
+      "main": [
+        [
+          {
+            "node": "Respond with BRD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Heavy Model (Gemini 2.5 Pro)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Generate BRD",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Error?": {
+      "main": [
+        [
+          {
+            "node": "Validation Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Generate BRD",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "ebb2bf51-d253-424e-b9e9-f9b11cd7c282",
+  "meta": {
+    "instanceId": "e15a9b1431eb35095e874232848e786d69a49e0b93f8efbc687cc28f88249d92"
+  },
+  "id": "GkrswoVWmeQKuxkm",
+  "tags": []
+}

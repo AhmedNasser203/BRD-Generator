@@ -1,0 +1,15 @@
+﻿#export
+using cmd
+n8n export:workflow --all --output=D:\\ReposV4\DocumentAiGenerator3\\DocumentAiGenerator\\DocumentAiGenerator\\_artifacts\\n8n\\ --separate
+
+n8n key
+36136482-7e26-423c-b9a0-4ae2def4cc33
+
+
+set NODE_FUNCTION_ALLOW_EXTERNAL=*
+set NODE_TLS_REJECT_UNAUTHORIZED=0
+set N8N_USER_MANAGEMENT_DISABLED=true 
+
+n8n start
+
+

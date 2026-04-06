@@ -1,0 +1,620 @@
+﻿@* Views/Chat/_Scripts.cshtml - JavaScript Scripts with Theme Support *@
+
+<!-- Include JavaScript files -->
+<script src="~/js/document-app.js" asp-append-version="true"></script>
+@* <script src="~/js/global.js" asp-append-version="true"></script> *@
+<script src="~/js/theme-toggle.js" asp-append-version="true"></script>
+
+<script>
+    // Initialize user data for JavaScript
+    window.currentUser = {
+        id: '@ViewBag.UserId',
+        name: '@ViewBag.UserName',
+        email: '@ViewBag.UserEmail'
+    };
+
+    // User menu functions
+    function toggleUserMenu() {
+        const dropdown = document.getElementById('userMenuDropdown');
+        const btn = document.querySelector('.user-menu-btn[aria-controls="userMenuDropdown"]');
+        const isVisible = dropdown.style.display === 'block';
+
+        // Close all other dropdowns first
+        document.querySelectorAll('.user-menu-dropdown').forEach(d => {
+            if (d !== dropdown) d.style.display = 'none';
+        });
+        document.querySelectorAll('.user-menu-btn[aria-expanded]').forEach(b => {
+            if (b !== btn) b.setAttribute('aria-expanded', 'false');
+        });
+
+        const nowOpen = !isVisible;
+        dropdown.style.display = nowOpen ? 'block' : 'none';
+        if (btn) btn.setAttribute('aria-expanded', String(nowOpen));
+
+        if (nowOpen) {
+            dropdown.classList.add('fade-in');
+            setTimeout(() => dropdown.classList.remove('fade-in'), 200);
+        }
+    }
+
+    function showProfile() {
+        // Close dropdown
+        toggleUserMenu();
+
+        // Show profile modal or navigate to profile page
+        showToast('الملف الشخصي - قريباً', 'info');
+    }
+
+    function logout() {
+        if (confirm('هل أنت متأكد من تسجيل الخروج؟')) {
+            // Show loading state
+            showLoadingOverlay('جاري تسجيل الخروج...');
+
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = '@Url.Action("Logout", "Auth")';
+
+            const token = document.querySelector('meta[name="RequestVerificationToken"]').getAttribute('content');
+            const tokenInput = document.createElement('input');
+            tokenInput.type = 'hidden';
+            tokenInput.name = '__RequestVerificationToken';
+            tokenInput.value = token;
+            form.appendChild(tokenInput);
+
+            document.body.appendChild(form);
+            form.submit();
+        }
+        toggleUserMenu();
+    }
+
+    function refreshSections() {
+        const refreshBtn = document.querySelector('.refresh-btn');
+        if (refreshBtn) {
+            // Add loading animation
+            refreshBtn.style.transform = 'rotate(180deg)';
+            refreshBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+        }
+
+        if (window.documentApp && window.documentApp.connection) {
+            window.documentApp.loadTemplates();
+        }
+
+        // Reset button after 2 seconds
+        setTimeout(() => {
+            if (refreshBtn) {
+                refreshBtn.style.transform = '';
+                refreshBtn.innerHTML = '<i class="fas fa-sync-alt"></i>';
+            }
+        }, 2000);
+    }
+
+    // Enhanced modal functions with focus trap
+    const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+    function showModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (!modal) return;
+
+        modal._previousFocus = document.activeElement;
+        modal.style.display = 'flex';
+        modal.classList.add('fade-in');
+        document.body.style.overflow = 'hidden';
+
+        // Focus first focusable element
+        const focusable = modal.querySelectorAll(FOCUSABLE);
+        if (focusable.length) {
+            setTimeout(() => focusable[0].focus(), 100);
+        }
+
+        // Trap Tab key within modal
+        modal._trapFocus = function(e) {
+            if (e.key !== 'Tab') return;
+            const els = Array.from(modal.querySelectorAll(FOCUSABLE));
+            if (!els.length) return;
+            const first = els[0], last = els[els.length - 1];
+            if (e.shiftKey) {
+                if (document.activeElement === first) { e.preventDefault(); last.focus(); }
+            } else {
+                if (document.activeElement === last) { e.preventDefault(); first.focus(); }
+            }
+        };
+        modal.addEventListener('keydown', modal._trapFocus);
+    }
+
+    function closeModal(modalId) {
+        const modal = document.getElementById(modalId);
+        if (!modal) return;
+
+        if (modal._trapFocus) {
+            modal.removeEventListener('keydown', modal._trapFocus);
+            delete modal._trapFocus;
+        }
+
+        modal.style.opacity = '0';
+        modal.style.transform = 'scale(0.95)';
+
+        setTimeout(() => {
+            modal.style.display = 'none';
+            modal.style.opacity = '';
+            modal.style.transform = '';
+            document.body.style.overflow = '';
+            if (modal._previousFocus) {
+                modal._previousFocus.focus();
+                delete modal._previousFocus;
+            }
+        }, 200);
+    }
+
+    // Enhanced toast notification system
+    function showToast(message, type = 'info', duration = 3000) {
+        // Remove existing toasts
+        document.querySelectorAll('.toast').forEach(toast => toast.remove());
+
+        const toast = document.createElement('div');
+        toast.className = `toast ${type}`;
+
+        const icons = {
+            success: 'fa-check-circle',
+            error: 'fa-exclamation-circle',
+            warning: 'fa-exclamation-triangle',
+            info: 'fa-info-circle'
+        };
+
+        toast.innerHTML = `
+            <i class="fas ${icons[type] || icons.info}"></i>
+            <span>${message}</span>
+            <button class="toast-close" onclick="this.parentElement.remove()">
+                <i class="fas fa-times"></i>
+            </button>
+        `;
+
+        document.body.appendChild(toast);
+
+        // Auto remove
+        if (duration > 0) {
+            setTimeout(() => {
+                if (toast.parentNode) {
+                    toast.style.opacity = '0';
+                    toast.style.transform = 'translateX(100%)';
+                    setTimeout(() => toast.remove(), 300);
+                }
+            }, duration);
+        }
+    }
+
+    // Loading overlay
+    function showLoadingOverlay(message = 'جاري التحميل...') {
+        removeLoadingOverlay();
+
+        const overlay = document.createElement('div');
+        overlay.id = 'loadingOverlay';
+        overlay.className = 'loading-overlay';
+        overlay.innerHTML = `
+            <div style="text-align: center; color: white;">
+                <div class="loading-spinner"></div>
+                <p style="margin-top: 20px; font-size: 16px;">${message}</p>
+            </div>
+        `;
+
+        document.body.appendChild(overlay);
+    }
+
+    function removeLoadingOverlay() {
+        const overlay = document.getElementById('loadingOverlay');
+        if (overlay) {
+            overlay.remove();
+        }
+    }
+
+    // Enhanced keyboard navigation
+    function setupKeyboardNavigation() {
+        document.addEventListener('keydown', (e) => {
+            // Escape key to close modals and menus
+            if (e.key === 'Escape') {
+                // Close modals
+                document.querySelectorAll('.modal').forEach(modal => {
+                    if (modal.style.display === 'flex') {
+                        const modalId = modal.id;
+                        closeModal(modalId);
+                    }
+                });
+
+                // Close dropdowns
+                document.querySelectorAll('.user-menu-dropdown').forEach(dropdown => {
+                    dropdown.style.display = 'none';
+                });
+                document.querySelectorAll('.user-menu-btn[aria-expanded]').forEach(b => {
+                    b.setAttribute('aria-expanded', 'false');
+                });
+
+                // Close mobile sidebar
+                closeMobileSidebar();
+
+                // Close context menus
+                document.querySelectorAll('.context-menu').forEach(menu => {
+                    menu.style.display = 'none';
+                });
+            }
+
+            // Alt + N for new document
+            if (e.altKey && e.key === 'n') {
+                e.preventDefault();
+                const newDocBtn = document.getElementById('newDocumentBtn');
+                if (newDocBtn) newDocBtn.click();
+            }
+
+            // Alt + S for search
+            if (e.altKey && e.key === 's') {
+                e.preventDefault();
+                const searchInput = document.getElementById('searchInput');
+                if (searchInput) searchInput.focus();
+            }
+
+            // F1 for help
+            if (e.key === 'F1') {
+                e.preventDefault();
+                showToast('مساعدة: Alt+N = وثيقة جديدة، Alt+S = بحث، Ctrl+Shift+T = تبديل الوضع المظلم', 'info', 5000);
+            }
+        });
+    }
+
+    // Enhanced accessibility features
+    function setupAccessibility() {
+        // Add skip links
+        const skipLink = document.createElement('a');
+        skipLink.href = '#main-content';
+        skipLink.className = 'skip-link';
+        skipLink.textContent = 'تخطي إلى المحتوى الرئيسي';
+        document.body.insertBefore(skipLink, document.body.firstChild);
+
+        // Add ARIA labels to interactive elements
+        document.querySelectorAll('button:not([aria-label])').forEach(btn => {
+            if (btn.textContent.trim()) {
+                btn.setAttribute('aria-label', btn.textContent.trim());
+            }
+        });
+
+        // Add role attributes
+        document.querySelectorAll('.sidebar').forEach(sidebar => {
+            sidebar.setAttribute('role', 'navigation');
+            sidebar.setAttribute('aria-label', 'القائمة الجانبية');
+        });
+
+        document.querySelectorAll('.main-document').forEach(main => {
+            main.setAttribute('role', 'main');
+            main.id = 'main-content';
+        });
+    }
+
+    // Performance monitoring
+    function setupPerformanceMonitoring() {
+        // Monitor theme switch performance
+        document.addEventListener('themeChanged', (e) => {
+            const start = performance.now();
+            requestAnimationFrame(() => {
+                const end = performance.now();
+                console.log(`Theme switch took ${end - start} milliseconds`);
+            });
+        });
+
+        // Monitor large list rendering
+        const observerCallback = (entries) => {
+            entries.forEach(entry => {
+                if (entry.isIntersecting) {
+                    const element = entry.target;
+                    element.classList.add('fade-in');
+                }
+            });
+        };
+
+        const observer = new IntersectionObserver(observerCallback, {
+            threshold: 0.1
+        });
+
+        // Observe template items and session items for lazy loading effects
+        document.querySelectorAll('.template-item, .session-item').forEach(item => {
+            observer.observe(item);
+        });
+    }
+
+    // Enhanced error handling
+    function setupErrorHandling() {
+        window.addEventListener('error', (e) => {
+            console.error('JavaScript Error:', e.error);
+            showToast('حدث خطأ غير متوقع. يرجى إعادة تحميل الصفحة.', 'error');
+        });
+
+        window.addEventListener('unhandledrejection', (e) => {
+            console.error('Unhandled Promise Rejection:', e.reason);
+            showToast('حدث خطأ في الاتصال. يرجى المحاولة مرة أخرى.', 'error');
+        });
+    }
+
+    // Connection status monitoring
+    function setupConnectionMonitoring() {
+        function updateConnectionStatus() {
+            const isOnline = navigator.onLine;
+            const statusElement = document.getElementById('connectionStatus') || createConnectionStatus();
+
+            if (isOnline) {
+                statusElement.className = 'connection-status success';
+                statusElement.innerHTML = `
+                    <i class="fas fa-wifi"></i>
+                    <span>متصل</span>
+                    <div class="connection-status-indicator"></div>
+                `;
+                setTimeout(() => {
+                    statusElement.style.display = 'none';
+                }, 2000);
+            } else {
+                statusElement.className = 'connection-status error';
+                statusElement.innerHTML = `
+                    <i class="fas fa-wifi-slash"></i>
+                    <span>غير متصل</span>
+                    <div class="connection-status-indicator"></div>
+                `;
+                statusElement.style.display = 'flex';
+            }
+        }
+
+        function createConnectionStatus() {
+            const statusElement = document.createElement('div');
+            statusElement.id = 'connectionStatus';
+            statusElement.style.display = 'none';
+            document.body.appendChild(statusElement);
+            return statusElement;
+        }
+
+        window.addEventListener('online', updateConnectionStatus);
+        window.addEventListener('offline', updateConnectionStatus);
+
+        // Initial check
+        updateConnectionStatus();
+    }
+
+    // Close user menu when clicking outside
+    document.addEventListener('click', function (event) {
+        const userMenu = document.querySelector('.user-menu');
+        const dropdown = document.getElementById('userMenuDropdown');
+        const btn = document.querySelector('.user-menu-btn[aria-controls="userMenuDropdown"]');
+
+        if (userMenu && dropdown && !userMenu.contains(event.target)) {
+            dropdown.style.display = 'none';
+            if (btn) btn.setAttribute('aria-expanded', 'false');
+        }
+
+        // Close context menus when clicking outside
+        document.querySelectorAll('.context-menu').forEach(menu => {
+            if (!menu.contains(event.target)) {
+                menu.style.display = 'none';
+            }
+        });
+    });
+
+    // Mobile sidebar drawer
+    function closeMobileSidebar() {
+        const toggle = document.getElementById('mobileSidebarToggle');
+        const overlay = document.getElementById('sidebarOverlay');
+        document.body.classList.remove('sidebar-open');
+        if (toggle) {
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.querySelector('i').className = 'fas fa-bars';
+        }
+        if (overlay) overlay.setAttribute('aria-hidden', 'true');
+    }
+
+    function initMobileSidebar() {
+        const toggle = document.getElementById('mobileSidebarToggle');
+        const overlay = document.getElementById('sidebarOverlay');
+        if (!toggle || !overlay) return;
+
+        toggle.addEventListener('click', function() {
+            const isOpen = document.body.classList.toggle('sidebar-open');
+            this.setAttribute('aria-expanded', String(isOpen));
+            this.querySelector('i').className = isOpen ? 'fas fa-times' : 'fas fa-bars';
+            overlay.setAttribute('aria-hidden', String(!isOpen));
+        });
+
+        overlay.addEventListener('click', closeMobileSidebar);
+    }
+
+    // Initialize all features when DOM is ready
+    document.addEventListener('DOMContentLoaded', function() {
+        setupKeyboardNavigation();
+        setupAccessibility();
+        setupPerformanceMonitoring();
+        setupErrorHandling();
+        setupConnectionMonitoring();
+        initMobileSidebar();
+
+        // Initialize tooltips
+        document.querySelectorAll('[title]').forEach(element => {
+            element.addEventListener('mouseenter', function() {
+                const tooltip = document.createElement('div');
+                tooltip.className = 'tooltip';
+                tooltip.textContent = this.title;
+                tooltip.style.position = 'absolute';
+                tooltip.style.background = 'var(--bg-primary)';
+                tooltip.style.padding = '8px 12px';
+                tooltip.style.borderRadius = '6px';
+                tooltip.style.boxShadow = 'var(--shadow-md)';
+                tooltip.style.fontSize = '12px';
+                tooltip.style.zIndex = '1000';
+                tooltip.style.pointerEvents = 'none';
+
+                document.body.appendChild(tooltip);
+
+                const rect = this.getBoundingClientRect();
+                tooltip.style.top = rect.bottom + 5 + 'px';
+                tooltip.style.left = rect.left + 'px';
+
+                this.addEventListener('mouseleave', function() {
+                    tooltip.remove();
+                }, { once: true });
+            });
+        });
+
+        console.log('Enhanced UI features initialized');
+    });
+
+    // Theme integration callbacks
+    if (window.ThemeAPI) {
+        window.ThemeAPI.onThemeChange((theme) => {
+            // Update any theme-dependent UI elements
+            updateThemeDependentElements(theme);
+        });
+    }
+
+    function updateThemeDependentElements(theme) {
+        // Update iframe themes if any
+        document.querySelectorAll('iframe').forEach(iframe => {
+            try {
+                const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
+                if (iframeDoc) {
+                    iframeDoc.documentElement.setAttribute('data-theme', theme);
+                }
+            } catch (e) {
+                // Cross-origin restriction, ignore
+            }
+        });
+
+        // Update any embedded charts or visualizations
+        if (window.updateChartsTheme) {
+            window.updateChartsTheme(theme);
+        }
+
+        // Update syntax highlighting if present
+        if (window.hljs) {
+            document.querySelectorAll('pre code').forEach(block => {
+                window.hljs.highlightElement(block);
+            });
+        }
+    }
+
+    // Export global functions
+    window.AppUtils = {
+        showToast,
+        showModal,
+        closeModal,
+        showLoadingOverlay,
+        removeLoadingOverlay,
+        refreshSections
+    };
+
+    // ── US5: Quality Dashboard (T060) ──────────────────────────────────────
+
+    function triggerQualityReview() {
+        const sessionId = window.documentApp && window.documentApp.currentSessionId;
+        if (!sessionId) {
+            showToast('لا توجد جلسة نشطة', 'warning');
+            return;
+        }
+        const dashboard = document.getElementById('qualityDashboard');
+        const scores = document.getElementById('qualityScores');
+        const progress = document.getElementById('qualityReviewProgress');
+
+        dashboard.style.display = 'block';
+        scores.style.display = 'none';
+        progress.style.display = 'block';
+
+        fetch(`/api/chat/document-sessions/${sessionId}/review`, { method: 'POST' })
+            .then(r => r.json())
+            .then(data => {
+                progress.style.display = 'none';
+                if (data.success && data.score) {
+                    renderQualityDashboard(data.score);
+                } else {
+                    showToast(data.error || 'فشلت مراجعة الجودة', 'error');
+                }
+            })
+            .catch(() => {
+                progress.style.display = 'none';
+                showToast('فشل الاتصال بخدمة مراجعة الجودة', 'error');
+            });
+    }
+
+    // Escape HTML to prevent XSS when rendering AI-sourced text
+    function escHtml(str) {
+        if (!str) return '';
+        return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function renderQualityDashboard(score) {
+        function scoreColor(v) {
+            if (v >= 80) return '#22c55e';
+            if (v >= 60) return '#f59e0b';
+            return '#ef4444';
+        }
+
+        const overall = Math.round(score.overallScore ?? 0);
+        const circle = document.getElementById('overallScoreCircle');
+        if (circle) { circle.style.background = scoreColor(overall); }
+        const scoreEl = document.getElementById('overallScoreValue');
+        if (scoreEl) scoreEl.textContent = overall;
+
+        const at = score.reviewedAt ? new Date(score.reviewedAt).toLocaleString('ar') : '';
+        const atEl = document.getElementById('qualityReviewedAt');
+        if (atEl) atEl.textContent = at ? `آخر مراجعة: ${at}` : '';
+
+        const dims = [
+            { id: 'completeness', val: score.completenessScore },
+            { id: 'consistency',  val: score.consistencyScore  },
+            { id: 'clarity',      val: score.clarityScore      },
+            { id: 'bestpractice', val: score.bestPracticeScore }
+        ];
+        dims.forEach(d => {
+            const v = Math.round(d.val ?? 0);
+            const bar = document.getElementById(`bar-${d.id}`);
+            if (bar) { bar.style.width = `${v}%`; bar.style.background = scoreColor(v); }
+            const valEl = document.getElementById(`val-${d.id}`);
+            if (valEl) valEl.textContent = v;
+        });
+
+        // ContradictionDto: { conflictingField, description, severity }
+        const contradictionsList = document.getElementById('contradictionsList');
+        if (contradictionsList) {
+            contradictionsList.innerHTML = (score.contradictions || []).map(c =>
+                `<li><strong>${escHtml(c.conflictingField)}</strong>: ${escHtml(c.description)}</li>`
+            ).join('') || '<li class="text-muted">لا توجد تناقضات</li>';
+        }
+
+        // GapDto: { section, description, suggestedContent }
+        const gapsList = document.getElementById('gapsList');
+        if (gapsList) {
+            gapsList.innerHTML = (score.gaps || []).map(g =>
+                `<li><strong>${escHtml(g.section)}</strong>: ${escHtml(g.description)}</li>`
+            ).join('') || '<li class="text-muted">لا توجد ثغرات</li>';
+        }
+
+        // RecommendationDto: { category, description, targetField, priority }
+        const recsList = document.getElementById('recommendationsList');
+        if (recsList) {
+            recsList.innerHTML = (score.recommendations || []).map(r =>
+                `<li><strong>${escHtml(r.priority)}</strong>: ${escHtml(r.description)}</li>`
+            ).join('') || '<li class="text-muted">لا توجد توصيات</li>';
+        }
+
+        const scoresEl = document.getElementById('qualityScores');
+        if (scoresEl) scoresEl.style.display = 'block';
+    }
+
+    function hideQualityDashboard() {
+        document.getElementById('qualityDashboard').style.display = 'none';
+    }
+
+    // SignalR handlers for quality events
+    if (window.documentApp && window.documentApp.connection) {
+        window.documentApp.connection.on('ReviewStarted', (data) => {
+            showToast('جارٍ مراجعة الوثيقة...', 'info');
+        });
+        window.documentApp.connection.on('ReviewCompleted', (data) => {
+            showToast(`اكتملت مراجعة الجودة — الدرجة الإجمالية: ${Math.round(data.overallScore)}`, 'success');
+        });
+    }
+</script>
+

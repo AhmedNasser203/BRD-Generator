@@ -1,0 +1,101 @@
+﻿@* Views/Auth/Login.cshtml *@
+@model DocumentAiGenerator.Models.LoginViewModel
+@{
+    ViewData["Title"] = "تسجيل الدخول";
+    Layout = "_Layout";
+}
+
+<div class="login-page">
+
+    @* ── Brand Panel ── *@
+    <div class="login-brand">
+        <div class="login-brand-inner">
+            <div class="login-logo">
+                <div class="login-logo-mark">
+                    <i class="fas fa-file-alt"></i>
+                </div>
+                <span class="login-logo-name">CST Docs</span>
+            </div>
+            <h1 class="login-headline">اصنع وثائقك<br>بقوة الذكاء الاصطناعي</h1>
+            <p class="login-tagline">من الفكرة إلى الوثيقة الاحترافية في دقائق. مصمم للمؤسسات الحكومية.</p>
+            <ul class="login-features">
+                <li><i class="fas fa-check-circle"></i> توليد وثائق BRS و BRD بالكامل</li>
+                <li><i class="fas fa-check-circle"></i> تحليل الجودة والمراجعة الآلية</li>
+                <li><i class="fas fa-check-circle"></i> تصدير Word جاهز للرفع الرسمي</li>
+            </ul>
+        </div>
+        <div class="login-brand-bg" aria-hidden="true"></div>
+    </div>
+
+    @* ── Form Panel ── *@
+    <div class="login-form-panel">
+        <div class="login-form-inner">
+            <div class="login-form-header">
+                <h2>تسجيل الدخول</h2>
+                <p>أدخل بيانات حسابك للمتابعة</p>
+            </div>
+
+            <form asp-action="Login" asp-controller="Auth" method="post" class="login-form">
+                <div asp-validation-summary="ModelOnly" class="login-validation-summary"></div>
+
+                <div class="login-field">
+                    <label asp-for="Email" class="login-label">@Html.DisplayNameFor(m => m.Email)</label>
+                    <input asp-for="Email" class="login-input" placeholder="example@cst.gov.sa" autocomplete="email" />
+                    <span asp-validation-for="Email" class="login-field-error"></span>
+                </div>
+
+                <div class="login-field">
+                    <label asp-for="Password" class="login-label">@Html.DisplayNameFor(m => m.Password)</label>
+                    <div class="login-input-wrap">
+                        <input asp-for="Password" class="login-input" id="passwordInput" placeholder="••••••••" autocomplete="current-password" />
+                        <button type="button" class="login-eye-btn" onclick="togglePassword()" tabindex="-1" aria-label="إظهار كلمة المرور">
+                            <i class="fas fa-eye" id="eyeIcon"></i>
+                        </button>
+                    </div>
+                    <span asp-validation-for="Password" class="login-field-error"></span>
+                </div>
+
+                <div class="login-remember">
+                    <label class="login-checkbox-label">
+                        <input asp-for="RememberMe" type="checkbox" class="login-checkbox" />
+                        <span class="login-checkbox-custom"></span>
+                        @Html.DisplayNameFor(m => m.RememberMe)
+                    </label>
+                </div>
+
+                <button type="submit" class="login-submit-btn">
+                    <span>دخول</span>
+                    <i class="fas fa-arrow-left"></i>
+                </button>
+            </form>
+
+            <p class="login-register-link">ليس لديك حساب؟ <a asp-action="Register" asp-controller="Auth">إنشاء حساب</a></p>
+        </div>
+    </div>
+
+</div>
+
+@section Styles {
+    <style>
+        html, body { background: #0a0f1e; margin: 0; }
+    </style>
+}
+
+@section Scripts {
+    @{
+        await Html.RenderPartialAsync("_ValidationScriptsPartial");
+    }
+    <script>
+        function togglePassword() {
+            const input = document.getElementById('passwordInput');
+            const icon = document.getElementById('eyeIcon');
+            if (input.type === 'password') {
+                input.type = 'text';
+                icon.className = 'fas fa-eye-slash';
+            } else {
+                input.type = 'password';
+                icon.className = 'fas fa-eye';
+            }
+        }
+    </script>
+}

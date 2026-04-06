@@ -1,0 +1,98 @@
+@* Views/Chat/_Modals.cshtml - All Modals *@
+
+@* Context Menu *@
+<div class="context-menu" id="contextMenu" role="menu" aria-label="خيارات الجلسة">
+    <button class="context-menu-item" id="continueSession" role="menuitem">
+        <i class="fas fa-play" aria-hidden="true"></i>
+        <span>متابعة</span>
+    </button>
+    <button class="context-menu-item" id="renameSession" role="menuitem">
+        <i class="fas fa-edit" aria-hidden="true"></i>
+        <span>إعادة تسمية</span>
+    </button>
+    <button class="context-menu-item delete" id="deleteSession" role="menuitem">
+        <i class="fas fa-trash" aria-hidden="true"></i>
+        <span>حذف</span>
+    </button>
+</div>
+
+<!-- Project Name Modal -->
+<div class="modal" id="projectNameModal" role="dialog" aria-modal="true" aria-labelledby="projectNameModalTitle">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3 class="modal-title" id="projectNameModalTitle">بدء إنشاء وثيقة جديدة</h3>
+            <p class="modal-subtitle">أدخل معلومات المشروع وسيقوم الذكاء الاصطناعي بإعداد مسودة أولية</p>
+        </div>
+        <div class="project-setup">
+            <div class="form-group">
+                <label for="projectNameInput">اسم المشروع:</label>
+                <input type="text" class="form-input" id="projectNameInput" placeholder="مثال: نظام إدارة الموارد البشرية">
+            </div>
+            <div class="form-group">
+                <label for="projectBriefInput">صف بإيجاز ما يقدمه هذا النظام أو الخدمة:</label>
+                <textarea class="form-input" id="projectBriefInput" rows="3" dir="rtl"
+                    placeholder="مثال: خدمة تسجيل تطبيقات التوصيل — تشمل تقديم الطلب ودراسته وإصدار الشهادة."
+                    style="resize: vertical; min-height: 70px;"></textarea>
+                <small class="form-hint">كلما وصفت أكثر، كان المحتوى المقترح أفضل</small>
+            </div>
+            <div id="selectedSectionsDisplay" style="display:none;"></div>
+        </div>
+        <div class="modal-buttons">
+            <button class="btn btn-secondary" onclick="closeModal('projectNameModal')">إلغاء</button>
+            <button class="btn btn-primary" id="startDocumentCreation">
+                <i class="fas fa-magic" aria-hidden="true" style="margin-inline-end: 6px;"></i>ابدأ الإنشاء
+            </button>
+        </div>
+    </div>
+</div>
+
+<!-- Rename Modal -->
+<div class="modal" id="renameModal" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3 class="modal-title" id="renameModalTitle">إعادة تسمية الجلسة</h3>
+            <p class="modal-subtitle">أدخل اسماً جديداً للجلسة</p>
+        </div>
+        <label for="newSessionTitle" class="sr-only">عنوان الجلسة الجديد</label>
+        <input type="text" class="modal-input" id="newSessionTitle" placeholder="عنوان الجلسة">
+        <div class="modal-buttons">
+            <button class="btn btn-secondary" onclick="closeModal('renameModal')">إلغاء</button>
+            <button class="btn btn-primary" id="confirmRename">إعادة تسمية</button>
+        </div>
+    </div>
+</div>
+
+<!-- Delete Modal -->
+<div class="modal" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-content">
+        <div class="modal-header">
+            <div class="modal-warning-icon" aria-hidden="true">
+                <i class="fas fa-exclamation-triangle"></i>
+            </div>
+            <h3 class="modal-title" id="deleteModalTitle">تأكيد الحذف</h3>
+            <p class="modal-subtitle">هل أنت متأكد من حذف الجلسة: <span id="deleteSessionTitle">...</span>؟</p>
+        </div>
+        <div class="modal-buttons">
+            <button class="btn btn-secondary" onclick="closeModal('deleteModal')">لا</button>
+            <button class="btn btn-danger" id="confirmDelete">نعم، احذف</button>
+        </div>
+    </div>
+</div>
+
+<!-- Bookmark Modal -->
+<div class="modal" id="bookmarkModal" role="dialog" aria-modal="true" aria-labelledby="bookmarkModalTitle">
+    <div class="modal-content">
+        <div class="modal-header">
+            <h3 class="modal-title" id="bookmarkModalTitle">إضافة علامة مرجعية</h3>
+            <p class="modal-subtitle">احفظ هذه الجلسة للوصول السريع</p>
+        </div>
+        <label for="bookmarkTitle" class="sr-only">عنوان العلامة المرجعية</label>
+        <input type="text" class="modal-input" id="bookmarkTitle" placeholder="عنوان العلامة المرجعية">
+        <label for="bookmarkDescription" class="sr-only">وصف العلامة المرجعية</label>
+        <input type="text" class="modal-input" id="bookmarkDescription" placeholder="وصف (اختياري)">
+        <div class="modal-buttons">
+            <button class="btn btn-secondary" onclick="closeModal('bookmarkModal')">إلغاء</button>
+            <button class="btn btn-primary" id="confirmBookmark">إضافة</button>
+        </div>
+    </div>
+</div>

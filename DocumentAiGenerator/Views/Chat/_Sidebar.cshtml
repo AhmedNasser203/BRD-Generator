@@ -1,0 +1,89 @@
+@* Component: Sidebar — ChatGPT-like layout *@
+<div class="sidebar" role="navigation" aria-label="القائمة الجانبية">
+
+    @* ── Top: Logo + New Document button ── *@
+    <div class="sb-top">
+        <div class="sb-logo">
+            <i class="fas fa-file-alt" aria-hidden="true"></i>
+            <span>CST Docs</span>
+        </div>
+        <button class="sb-new-btn" id="newDocumentBtn" aria-label="وثيقة جديدة">
+            <i class="fas fa-plus" aria-hidden="true"></i>
+        </button>
+    </div>
+
+    @* ── Search ── *@
+    <div class="sb-search">
+        <i class="fas fa-search sb-search-icon" aria-hidden="true"></i>
+        <input type="search" id="searchInput" placeholder="البحث في الجلسات..."
+               aria-label="البحث في الجلسات" autocomplete="off">
+    </div>
+
+    @* ── Templates (compact list) ── *@
+    <div class="sb-templates-wrap">
+        <div class="sb-section-label">
+            <span>القوالب</span>
+            <button class="sb-refresh-btn" onclick="refreshSections()" aria-label="تحديث القوالب">
+                <i class="fas fa-sync-alt" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div class="sb-templates-list" id="sectionsList">
+            @* Filled by renderTemplates() *@
+        </div>
+    </div>
+
+    @* ── Sessions (main scrollable area) ── *@
+    <div class="sb-sessions-wrap">
+        <div class="sb-section-label">الجلسات الأخيرة</div>
+        <div class="sb-sessions-list" id="sessionHistory" role="list">
+            @* Filled by renderSessions() *@
+        </div>
+    </div>
+
+    @* ── Bottom: Bookmarks + User ── *@
+    <div class="sb-bottom">
+
+        @* Bookmarks row *@
+        <div class="sb-bookmarks-row">
+            <span class="sb-section-label sb-bookmarks-label">
+                <i class="fas fa-bookmark sb-bookmark-icon" aria-hidden="true"></i>
+                المفضلة
+                <button id="clearBookmarks" class="sb-bm-clear" aria-label="مسح المفضلة">مسح</button>
+            </span>
+            <button class="sb-icon-btn" id="addBookmark" aria-label="إضافة مرجعية">
+                <i class="fas fa-plus" aria-hidden="true"></i>
+            </button>
+        </div>
+        <div id="bookmarksList" class="sb-bookmarks-list" role="list"></div>
+
+        @* User row *@
+        <div class="sb-user">
+            <div class="sb-user-avatar" aria-hidden="true">
+                <i class="fas fa-user"></i>
+            </div>
+            <div class="sb-user-details">
+                <span class="sb-user-name">@ViewBag.UserName</span>
+                <span class="sb-user-email">@ViewBag.UserEmail</span>
+            </div>
+            <div class="user-menu">
+                <button class="sb-icon-btn user-menu-btn"
+                        onclick="toggleUserMenu()"
+                        aria-label="قائمة المستخدم"
+                        aria-expanded="false"
+                        aria-controls="userMenuDropdown">
+                    <i class="fas fa-ellipsis-h" aria-hidden="true"></i>
+                </button>
+                <div class="user-menu-dropdown" id="userMenuDropdown" role="menu">
+                    <a href="#" onclick="showProfile()" role="menuitem">
+                        <i class="fas fa-user-circle" aria-hidden="true"></i>الملف الشخصي
+                    </a>
+                    <hr role="separator">
+                    <a href="#" onclick="logout()" role="menuitem">
+                        <i class="fas fa-sign-out-alt" aria-hidden="true"></i>تسجيل الخروج
+                    </a>
+                </div>
+            </div>
+        </div>
+
+    </div>
+</div>
