@@ -65,7 +65,6 @@ namespace DocumentAiGenerator.Services
 
                 // حفظ البيانات الأولية للحقل
                 await _generatedDocumentService.SaveFieldIntialDataAsync(request.FieldId, request.FieldValue.ToString(), fieldDto.SectionId);
-                //[TODO]// to geet it from request.IsInDynamicFieldsMode 
                 // فحص إذا كان هذا حقل ديناميكي
                 var isDynamicField = await _dynamicFieldsRepository.IsFieldDynamicAsync(request.FieldId);
                 if (session.CurrentFieldId != null)
@@ -411,23 +410,6 @@ namespace DocumentAiGenerator.Services
                     {
                         progressDto.CurrentField = currentField;
                     }
-                    //[TODO] [CHeck in debugger]
-                    //if (session.CurrentFieldType == "dynamic")
-                    //{
-                    //    var currentDynamicField = await _templateService.GetFieldAsync(session.CurrentFieldId.Value, true);
-                    //    if (currentDynamicField != null)
-                    //    {
-                    //        progressDto.CurrentField = await MapDynamicFieldToDto(currentDynamicField);
-                    //    }
-                    //}
-                    //else
-                    //{
-                    //    var currentField = await _templateService.GetFieldAsync(session.CurrentFieldId.Value);
-                    //    if (currentField != null)
-                    //    {
-                    //        progressDto.CurrentField = await MapFieldToDto(currentField);
-                    //    }
-                    //}
                 }
 
                 // إضافة البيانات المجمعة

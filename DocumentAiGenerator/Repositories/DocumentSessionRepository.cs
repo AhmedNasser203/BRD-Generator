@@ -569,6 +569,29 @@ namespace DocumentAiGenerator.Repositories
         }
 
         /// <summary>
+        /// Fetch current DisplayName for each sectionId from the Sections table.
+        /// Used by WizardStateService to freshen stale display names stored in WizardState JSON.
+        /// </summary>
+        public async Task<Dictionary<int, string>> GetSectionDisplayNamesByIdsAsync(IEnumerable<int> sectionIds)
+        {
+            var idList = sectionIds?.ToList() ?? new List<int>();
+            if (idList.Count == 0) return new Dictionary<int, string>();
+            try
+            {
+                using var connection = new SqlConnection(_connectionString);
+                var rows = await connection.QueryAsync<(int Id, string DisplayName)>(
+                    "SELECT Id, DisplayName FROM Sections WHERE Id IN @Ids",
+                    new { Ids = idList });
+                return rows.ToDictionary(r => r.Id, r => r.DisplayName);
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogError(ex, "Error fetching section display names");
+                return new Dictionary<int, string>();
+            }
+        }
+
+        /// <summary>
         /// Persist updated WizardState JSON back to the Sessions row.
         /// </summary>
         public async Task<bool> UpdateWizardStateAsync(string sessionId, string wizardStateJson)

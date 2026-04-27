@@ -1,0 +1,72 @@
+@* Views/Chat/Partials/_ScreenFieldsEditor.cshtml - Screen Fields Editor *@
+@model List<DocumentAiGenerator.Models.ScreenFieldDto>
+
+<div class="screen-fields-editor" data-activity-id="@ViewData["ActivityId"]">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h6 class="mb-0">
+            <i class="fas fa-desktop"></i>
+            حقول الشاشة
+            <span class="badge bg-primary">@Model?.Count ?? 0</span>
+        </h6>
+        <button type="button" class="btn btn-sm btn-primary" onclick="addScreenField(this)">
+            <i class="fas fa-plus"></i> إضافة حقل
+        </button>
+    </div>
+
+    <div class="table-responsive">
+        <table class="table table-sm table-bordered screen-fields-table">
+            <thead class="table-light">
+                <tr>
+                    <th style="width: 15%">الرمز</th>
+                    <th style="width: 25%">العنوان</th>
+                    <th style="width: 15%">النوع</th>
+                    <th style="width: 10%">إجباري</th>
+                    <th style="width: 25%">ملاحظات</th>
+                    <th style="width: 10%">حذف</th>
+                </tr>
+            </thead>
+            <tbody class="screen-fields-body">
+                @if (Model != null && Model.Any())
+                {
+                    foreach (var field in Model)
+                    {
+                        <tr data-field-id="@field.Id">
+                            <td>
+                                <input type="text" class="form-control form-control-sm" value="@field.FieldCode" />
+                            </td>
+                            <td>
+                                <input type="text" class="form-control form-control-sm" value="@field.FieldTitle" />
+                            </td>
+                            <td>
+                                <select class="form-select form-select-sm" data-field-type>
+                                    <option value="Text" selected="@(field.FieldType == "Text")">نص</option>
+                                    <option value="Number" selected="@(field.FieldType == "Number")">رقم</option>
+                                    <option value="Date" selected="@(field.FieldType == "Date")">تاريخ</option>
+                                    <option value="Dropdown" selected="@(field.FieldType == "Dropdown")">قائمة</option>
+                                    <option value="File" selected="@(field.FieldType == "File")">ملف</option>
+                                </select>
+                            </td>
+                            <td class="text-center">
+                                <input type="checkbox" checked="@field.IsMandatory" data-field-mandatory />
+                            </td>
+                            <td>
+                                <input type="text" class="form-control form-control-sm" value="@field.Notes" />
+                            </td>
+                            <td class="text-center">
+                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="removeScreenField(this)">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr>
+                        <td colspan="6" class="text-center text-muted small fst-italic">لا توجد حقول شاشة بعد</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>

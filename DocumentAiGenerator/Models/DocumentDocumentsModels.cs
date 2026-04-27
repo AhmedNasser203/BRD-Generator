@@ -63,8 +63,6 @@ public class Template
 
     public string? SystemPrompt { get; set; }
 
-    public string? BriefPrompt { get; set; }
-
     // Navigation properties
     public virtual List<Section> Sections { get; set; } = new();
     public virtual List<Session> Sessions { get; set; } = new();
@@ -134,6 +132,7 @@ public class SectionDto
     public SectionTypes SectionType { get; set; }
     public bool IsRequired { get; set; }
     public bool IsActive { get; set; }
+    public int SortOrder { get; set; }
     public int FieldCount { get; set; }
     public List<FieldDto> Fields { get; set; } = new();
 }
@@ -162,6 +161,10 @@ public class FieldDto
 
     public int DataProcessingTypeId { get; set; }
     public string ProcessingInstructions { get; set; }
+    public string? EnhancedPrompt { get; set; }
+    public string ModelHint { get; set; } = "light";
+    public string? ExampleOutput { get; set; }
+    public string OutputFormat { get; set; } = "text";
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public bool IncludeDynamicFields { get; set; } = false;
     // Navigation properties
@@ -399,12 +402,36 @@ public class EmployeeData
 // Settings Models
 public class N8nSettings
 {
+    // ── Version switching ─────────────────────────────────────────────────────
+    // Set UseOpenRouterAgents=true in appsettings to switch ALL UC agents
+    // and the document generator to the OpenRouter versions — no code changes needed.
+    public bool UseOpenRouterAgents { get; set; } = false;
+    public string LocalBaseUrl { get; set; } = "http://localhost:5678";
+    public string OpenRouterBaseUrl { get; set; } = "http://localhost:5679";
+
+    // Resolved at call time based on UseOpenRouterAgents flag
+    public string ActiveBaseUrl => UseOpenRouterAgents ? OpenRouterBaseUrl : LocalBaseUrl;
+
+    // Kept for backward-compatibility with existing code that reads BaseUrl directly
     public string BaseUrl { get; set; } = "http://localhost:5678";
+
+    // ── Document AI Generator endpoints ───────────────────────────────────────
     public string DocumentFieldProcessorEndpoint { get; set; } = "webhook/document-field-processor";
     public string DocumentCompleteGeneratorEndpoint { get; set; } = "webhook/document-complete-generator";
     public string DocumentReviewEndpoint { get; set; } = "webhook/document-review";
     public string FieldSuggestionsEndpoint { get; set; } = "webhook/field-suggestions";
-    public string BriefGeneratorEndpoint { get; set; } = "webhook/brief-to-document";
+    public string FlowDiagramEndpoint { get; set; } = "webhook/flow-diagram-generator";
+    public string QualityAuditEndpoint { get; set; } = "webhook/quality-audit";
+
+    // ── Use Case AI Agent endpoints ───────────────────────────────────────────
+    // Both local and OpenRouter versions use identical webhook paths —
+    // switching is done by changing ActiveBaseUrl, not the endpoint name.
+    public string UcMainDataEndpoint { get; set; } = "webhook/uc-main-data";
+    public string UcBusinessRulesEndpoint { get; set; } = "webhook/uc-business-rules";
+    public string UcScreenFieldsEndpoint { get; set; } = "webhook/uc-screen-fields";
+    public string UcSystemMessagesEndpoint { get; set; } = "webhook/uc-system-messages";
+
+    // ── Retry / timeout ───────────────────────────────────────────────────────
     public string ApiKey { get; set; } = "";
     public int TimeoutMinutes { get; set; } = 10;
     public int ReviewTimeoutMinutes { get; set; } = 5;
@@ -511,6 +538,7 @@ public class GeneratedDocumentFieldDto
     public int GeneratedFieldId { get; set; }
     public int FieldId { get; set; }
     public string SessionId { get; set; }
+    public string FieldCode { get; set; } = string.Empty;
     public string FieldValue { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public string Prompt { get; set; } = string.Empty;
@@ -639,6 +667,7 @@ public class WizardSectionDto
 {
     public int SectionId { get; set; }
     public string DisplayName { get; set; } = string.Empty;
+    public string Code { get; set; } = string.Empty;
     public int SortOrder { get; set; }
     public string Status { get; set; } = "not_started"; // not_started | in_progress | complete
     public int FieldCount { get; set; }
@@ -690,6 +719,7 @@ public class SectionFieldsDto
 {
     public int SectionId { get; set; }
     public string SectionName { get; set; } = string.Empty;
+    public string SectionCode { get; set; } = string.Empty;
     public string Status { get; set; } = "not_started";
     public List<FieldWithValueDto> Fields { get; set; } = new();
 }

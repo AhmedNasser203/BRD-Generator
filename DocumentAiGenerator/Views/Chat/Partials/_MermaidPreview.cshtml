@@ -1,0 +1,38 @@
+@* Views/Chat/Partials/_MermaidPreview.cshtml - Mermaid Flow Diagram Preview *@
+
+<div class="mermaid-preview" data-activity-id="@ViewData["ActivityId"]">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h6 class="mb-0">
+            <i class="fas fa-project-diagram"></i>
+            مخطط سير العمل
+        </h6>
+        @if (ViewData["FlowDiagram"] != null)
+        {
+            <button type="button" class="btn btn-sm btn-outline-secondary" onclick="refreshMermaidDiagram(this)">
+                <i class="fas fa-sync"></i> تحديث
+            </button>
+        }
+    </div>
+
+    <div class="mermaid-container border rounded p-3 bg-white" style="background: #fafafa;">
+        @if (ViewData["FlowDiagram"] != null)
+        {
+            <div class="mermaid" id="mermaid-@ViewData["ActivityId"]">
+                @Html.Raw(ViewData["FlowDiagram"])
+            </div>
+        }
+        else
+        {
+            <div class="text-center text-muted py-4">
+                <i class="fas fa-project-diagram fa-3x mb-3 opacity-25"></i>
+                <p class="mb-0">لا يوجد مخطط سير عمل بعد</p>
+                <small class="text-muted">سيتم توليد المخطط تلقائياً عند إضافة الأنشطة</small>
+            </div>
+        }
+    </div>
+</div>
+
+@section Scripts {
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <script src="~/js/mermaid-renderer.js"></script>
+}

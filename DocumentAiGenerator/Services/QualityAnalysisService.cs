@@ -1,7 +1,5 @@
 using DocumentAiGenerator.Models;
 using DocumentAiGenerator.Repositories;
-using DocumentAiGenerator.Hubs;
-using Microsoft.AspNetCore.SignalR;
 
 namespace DocumentAiGenerator.Services
 {
@@ -16,26 +14,26 @@ namespace DocumentAiGenerator.Services
         private readonly N8nService _n8nService;
         private readonly QualityRepository _qualityRepository;
         private readonly GeneratedDocumentRepository _documentRepository;
-        private readonly IHubContext<ChatHub> _hubContext;
+        private readonly SseConnectionManager _sseMgr;
         private readonly ILogger<QualityAnalysisService> _logger;
 
         public QualityAnalysisService(
             N8nService n8nService,
             QualityRepository qualityRepository,
             GeneratedDocumentRepository documentRepository,
-            IHubContext<ChatHub> hubContext,
+            SseConnectionManager sseMgr,
             ILogger<QualityAnalysisService> logger)
         {
             _n8nService = n8nService;
             _qualityRepository = qualityRepository;
             _documentRepository = documentRepository;
-            _hubContext = hubContext;
+            _sseMgr = sseMgr;
             _logger = logger;
         }
 
         /// <summary>
         /// Trigger full document review via n8n, persist scores (T057).
-        /// Emits ReviewStarted / ReviewCompleted SignalR events (T059).
+        /// Emits ReviewStarted / ReviewCompleted SSE events (T059).
         /// </summary>
         public async Task<QualityScoreDto?> RunReviewAsync(string sessionId)
         {
@@ -48,7 +46,7 @@ namespace DocumentAiGenerator.Services
                 return null;
             }
 
-            await _hubContext.Clients.All.SendAsync("ReviewStarted", new
+            _sseMgr.PushToAll("ReviewStarted", new
             {
                 SessionId = sessionId,
                 StartedAt = DateTime.UtcNow
@@ -62,7 +60,7 @@ namespace DocumentAiGenerator.Services
             _logger.LogInformation("Quality review completed for session {SessionId}: overall={Score}",
                 sessionId, score.OverallScore);
 
-            await _hubContext.Clients.All.SendAsync("ReviewCompleted", new
+            _sseMgr.PushToAll("ReviewCompleted", new
             {
                 SessionId = sessionId,
                 OverallScore = score.OverallScore,

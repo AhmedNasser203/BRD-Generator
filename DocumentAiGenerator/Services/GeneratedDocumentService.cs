@@ -325,6 +325,8 @@ namespace DocumentAiGenerator.Services
                 int aiStatus = (int)(row.AiProcessingStatus ?? 0);
                 string rawValue = (string?)row.FieldValue ?? string.Empty;
                 string? aiValue = (string?)row.AiEnhancedValue;
+                if (!string.IsNullOrEmpty(aiValue))
+                    aiValue = Repositories.GeneratedDocumentRepository.SanitizeEnhancedValue(aiValue);
                 int fieldId = (int)row.FieldId;
                 int generatedFieldId = (int)row.GeneratedFieldId;
 

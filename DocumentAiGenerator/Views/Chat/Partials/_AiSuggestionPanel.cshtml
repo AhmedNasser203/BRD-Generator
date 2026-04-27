@@ -1,0 +1,47 @@
+@* Views/Chat/Partials/_AiSuggestionPanel.cshtml - AI suggestion display with accept/reject actions *@
+
+<div class="ai-suggestion-content">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <h6 class="mb-0">
+            <i class="fas fa-sparkles text-primary"></i>
+            مقترح الذكاء الاصطناعي
+        </h6>
+        <button type="button" class="btn-close" onclick="hideSuggestion('@ViewData["FieldCode"]')" aria-label="إخفاء"></button>
+    </div>
+
+    <!-- Suggestion Text -->
+    <div class="suggestion-text" id="suggestion-text-@ViewData["FieldCode"]">
+        <div class="text-muted fst-italic">جاري تحميل المقترح...</div>
+    </div>
+
+    <!-- Action Buttons -->
+    <div class="suggestion-actions mt-3 d-flex gap-2">
+        <button type="button"
+                class="btn btn-success btn-sm"
+                onclick="acceptSuggestion('@ViewData["FieldCode"]')">
+            <i class="fas fa-check"></i>
+            قبول
+        </button>
+        <button type="button"
+                class="btn btn-primary btn-sm"
+                onclick="acceptWithEdit('@ViewData["FieldCode"]')">
+            <i class="fas fa-pen"></i>
+            قبول مع تعديل
+        </button>
+        <button type="button"
+                class="btn btn-outline-secondary btn-sm"
+                onclick="rejectSuggestion('@ViewData["FieldCode"]')">
+            <i class="fas fa-times"></i>
+            تجاهل
+        </button>
+    </div>
+
+    <!-- Improvement Suggestions -->
+    <div class="improvement-suggestions mt-3" id="improvement-suggestions-@ViewData["FieldCode"]" style="display: none;">
+        <h6 class="mb-2">
+            <i class="fas fa-lightbulb text-warning"></i>
+            اقتراحات للتحسين
+        </h6>
+        <ul class="list-unstyled mb-0" id="suggestions-list-@ViewData["FieldCode"]"></ul>
+    </div>
+</div>

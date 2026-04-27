@@ -13,6 +13,7 @@ public class WizardStateService
 {
     private readonly SessionRepository _sessionRepository;
     private readonly GeneratedDocumentRepository _generatedDocumentRepository;
+    private readonly UseCaseRepository _useCaseRepository;
     private readonly ILogger<WizardStateService> _logger;
 
     private static readonly JsonSerializerOptions _jsonOptions = new()
@@ -24,10 +25,12 @@ public class WizardStateService
     public WizardStateService(
         SessionRepository sessionRepository,
         GeneratedDocumentRepository generatedDocumentRepository,
+        UseCaseRepository useCaseRepository,
         ILogger<WizardStateService> logger)
     {
         _sessionRepository = sessionRepository;
         _generatedDocumentRepository = generatedDocumentRepository;
+        _useCaseRepository = useCaseRepository;
         _logger = logger;
     }
 
@@ -42,12 +45,13 @@ public class WizardStateService
             CurrentSectionIndex = 0,
             ActiveTab = "input",
             Sections = sections
-                .OrderBy(s => s.Id)
+                .OrderBy(s => s.SortOrder).ThenBy(s => s.Id)
                 .Select(s => new WizardSectionDto
                 {
                     SectionId = s.Id,
                     DisplayName = s.DisplayName,
-                    SortOrder = s.Id,
+                    Code = s.Code ?? string.Empty,
+                    SortOrder = s.SortOrder,
                     Status = "not_started",
                     FieldCount = s.FieldCount,
                     CompletedFieldCount = 0,
@@ -63,20 +67,110 @@ public class WizardStateService
 
     /// <summary>
     /// Get the current wizard state for a session.
-    /// Returns null if the session has no wizard state (legacy session).
+    /// If no stored JSON exists, reconstructs state from the GeneratedSections in the DB
+    /// (handles sessions created via scripts or the legacy API).
     /// </summary>
     public async Task<WizardStateDto?> GetWizardStateAsync(string sessionId)
     {
         var json = await _sessionRepository.GetWizardStateAsync(sessionId);
-        if (string.IsNullOrEmpty(json)) return null;
+        if (!string.IsNullOrEmpty(json))
+        {
+            try
+            {
+                var state = JsonSerializer.Deserialize<WizardStateDto>(json, _jsonOptions);
+                if (state != null)
+                    state = await RefreshSectionNamesAsync(sessionId, state);
+                return state;
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogError(ex, "Failed to deserialize wizard state for session {SessionId}", sessionId);
+            }
+        }
 
+        // Fallback: reconstruct wizard state from GeneratedSections and GeneratedFields
+        return await RebuildWizardStateFromDbAsync(sessionId);
+    }
+
+    /// <summary>
+    /// Freshen section DisplayNames in wizard state from the live Sections table.
+    /// If any name changed (e.g. after a DB migration), the updated state is persisted.
+    /// </summary>
+    private async Task<WizardStateDto> RefreshSectionNamesAsync(string sessionId, WizardStateDto state)
+    {
         try
         {
-            return JsonSerializer.Deserialize<WizardStateDto>(json, _jsonOptions);
+            var ids = state.Sections.Select(s => s.SectionId).ToList();
+            var freshNames = await _sessionRepository.GetSectionDisplayNamesByIdsAsync(ids);
+            bool changed = false;
+            foreach (var section in state.Sections)
+            {
+                if (freshNames.TryGetValue(section.SectionId, out var newName)
+                    && !string.IsNullOrEmpty(newName)
+                    && section.DisplayName != newName)
+                {
+                    section.DisplayName = newName;
+                    changed = true;
+                }
+            }
+            if (changed)
+                await _sessionRepository.UpdateWizardStateAsync(sessionId, JsonSerializer.Serialize(state, _jsonOptions));
         }
-        catch (JsonException ex)
+        catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to deserialize wizard state for session {SessionId}", sessionId);
+            _logger.LogWarning(ex, "Failed to refresh section names for session {SessionId} — using stored names", sessionId);
+        }
+        return state;
+    }
+
+    private async Task<WizardStateDto?> RebuildWizardStateFromDbAsync(string sessionId)
+    {
+        try
+        {
+            var allFields = (await _generatedDocumentRepository.GetGeneratedFieldsAsync(sessionId)).ToList();
+            if (allFields.Count == 0) return null;
+
+            // Group by section, preserve sort order
+            var sectionGroups = allFields
+                .Where(f => !string.IsNullOrWhiteSpace(f.DisplayName) && f.SectionId.HasValue)
+                .GroupBy(f => new { f.SectionId, SectionName = f.SectionName ?? "عام" })
+                .OrderBy(g => allFields.First(f => f.SectionId == g.Key.SectionId).SectionId)
+                .ToList();
+
+            if (sectionGroups.Count == 0) return null;
+
+            var sections = sectionGroups.Select((g, idx) =>
+            {
+                var fields = g.ToList();
+                int completedCount = fields.Count(f => !string.IsNullOrWhiteSpace(f.AiEnhancedValue ?? f.FieldValue));
+                return new WizardSectionDto
+                {
+                    SectionId = g.Key.SectionId!.Value,
+                    DisplayName = g.Key.SectionName,
+                    SortOrder = idx,
+                    Status = completedCount > 0 ? "complete" : "not_started",
+                    FieldCount = fields.Count,
+                    CompletedFieldCount = completedCount,
+                    AiProcessedFieldCount = fields.Count(f => !string.IsNullOrWhiteSpace(f.AiEnhancedValue))
+                };
+            }).ToList();
+
+            var state = new WizardStateDto
+            {
+                CurrentSectionIndex = sections.Count, // past-the-end → all complete
+                ActiveTab = "input",
+                Sections = sections
+            };
+
+            // Persist so future calls are fast
+            var rebuilt = JsonSerializer.Serialize(state, _jsonOptions);
+            await _sessionRepository.UpdateWizardStateAsync(sessionId, rebuilt);
+            _logger.LogInformation("Rebuilt wizard state for session {SessionId} from {Count} sections", sessionId, sections.Count);
+            return state;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to rebuild wizard state for session {SessionId}", sessionId);
             return null;
         }
     }
@@ -183,6 +277,29 @@ public class WizardStateService
 
         var sections = state?.Sections ?? new List<WizardSectionDto>();
 
+        // Use Cases live in their own table (UseCases / Uc*) — not in GeneratedFields — so the
+        // wizard state reports 0 fields for the USE_CASES section. Substitute the actual UC count
+        // and treat each UC as "AI-processed" once it has business rules + system messages populated.
+        var ucs = await _useCaseRepository.GetUseCasesBySessionIdAsync(sessionId);
+        int ucTotal = ucs.Count;
+        int ucEnriched = 0;
+        if (ucTotal > 0)
+        {
+            foreach (var u in ucs)
+            {
+                var detail = await _useCaseRepository.GetUseCaseByIdAsync(u.Id);
+                if (detail == null) continue;
+                bool enriched = detail.BusinessRules.Count > 0
+                    && detail.SystemMessages.Count > 0
+                    && (detail.UcType == "action-only" || detail.ScreenFields.Count > 0);
+                if (enriched) ucEnriched++;
+            }
+        }
+
+        bool IsUseCasesSection(WizardSectionDto s) =>
+            string.Equals(s.Code, "USE_CASES", StringComparison.OrdinalIgnoreCase)
+            || (s.DisplayName ?? string.Empty).Contains("حالات الاستخدام");
+
         return new ReviewSummaryDto
         {
             SessionId = sessionId,
@@ -195,13 +312,27 @@ public class WizardStateService
             AiFailedFields = aiFailed,
             WordCount = wordCount,
             IsReadyToFinalize = sections.All(s => s.Status == "complete") && aiPending == 0,
-            Sections = sections.Select(s => new ReviewSectionDto
+            Sections = sections.Select(s =>
             {
-                SectionId = s.SectionId,
-                DisplayName = s.DisplayName,
-                Status = s.Status,
-                FieldCount = s.FieldCount,
-                AiProcessedCount = s.AiProcessedFieldCount
+                if (IsUseCasesSection(s))
+                {
+                    return new ReviewSectionDto
+                    {
+                        SectionId = s.SectionId,
+                        DisplayName = s.DisplayName,
+                        Status = ucTotal > 0 && ucEnriched == ucTotal ? "complete" : s.Status,
+                        FieldCount = ucTotal,
+                        AiProcessedCount = ucEnriched
+                    };
+                }
+                return new ReviewSectionDto
+                {
+                    SectionId = s.SectionId,
+                    DisplayName = s.DisplayName,
+                    Status = s.Status,
+                    FieldCount = s.FieldCount,
+                    AiProcessedCount = s.AiProcessedFieldCount
+                };
             }).ToList()
         };
     }

@@ -167,6 +167,12 @@ namespace DocumentAiGenerator.Repositories
                     commandType: CommandType.StoredProcedure
                 );
 
+                // Heal legacy rows that were stored before the write-side wrapper fix.
+                foreach (var f in result)
+                {
+                    if (!string.IsNullOrEmpty(f.AiEnhancedValue))
+                        f.AiEnhancedValue = SanitizeEnhancedValue(f.AiEnhancedValue);
+                }
                 return result;
             }
             catch (SqlException ex)
@@ -448,7 +454,18 @@ namespace DocumentAiGenerator.Repositories
                     WHERE gd.SessionId = @SessionId AND gf.SectionId = @SectionId
                     ORDER BY f.SortOrder";
 
-                return await connection.QueryAsync<GeneratedDocumentFieldDto>(sql, new { SessionId = sessionId, SectionId = sectionId });
+                var rows = (await connection.QueryAsync<GeneratedDocumentFieldDto>(sql, new { SessionId = sessionId, SectionId = sectionId })).ToList();
+                foreach (var f in rows)
+                {
+                    if (!string.IsNullOrEmpty(f.AiEnhancedValue))
+                    {
+                        var before = f.AiEnhancedValue;
+                        f.AiEnhancedValue = SanitizeEnhancedValue(f.AiEnhancedValue);
+                        if (!ReferenceEquals(before, f.AiEnhancedValue) && before.Length != f.AiEnhancedValue.Length)
+                            _logger.LogInformation("Sanitized wrapper JSON on field {FieldId} ({Before}b → {After}b)", f.FieldId, before.Length, f.AiEnhancedValue.Length);
+                    }
+                }
+                return rows;
             }
             catch (Exception ex)
             {
@@ -634,6 +651,11 @@ namespace DocumentAiGenerator.Repositories
         {
             try
             {
+                // Defensive sanitation: if the upstream parser missed an envelope and
+                // we're about to persist a stringified `{"enhancedValue": "..."}` wrapper,
+                // unwrap it here so the DB never stores the raw AI orchestration object.
+                enhancedValue = SanitizeEnhancedValue(enhancedValue);
+
                 using var connection = new SqlConnection(_connectionString);
                 var sql = @"
                     UPDATE GeneratedFields
@@ -660,6 +682,91 @@ namespace DocumentAiGenerator.Repositories
                 _logger.LogError(ex, "Error updating AI result for GeneratedField {GeneratedFieldId}", generatedFieldId);
                 throw;
             }
+        }
+
+        // Last-line-of-defense unwrap. Walks down through up to three layers of:
+        //   {"enhancedValue": "..."}  /  [{ ...wrapper... }]  /  {"output": "..."}  /  {"data": {...}}
+        // Returns the underlying string content, or — when JSON parsing fails — falls back to a regex
+        // extraction of the inner enhancedValue/output text so malformed AI envelopes never leak into the UI.
+        // Public so read paths can heal legacy rows that were stored before the write-side fix.
+        public static string SanitizeEnhancedValue(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return value;
+            var trimmed = value.TrimStart();
+            if (!trimmed.StartsWith('{') && !trimmed.StartsWith('[')) return value;
+
+            for (var depth = 0; depth < 3; depth++)
+            {
+                JsonDocument? doc;
+                try { doc = JsonDocument.Parse(value); }
+                catch
+                {
+                    // Parser bailed — fall back to regex extraction so we still strip the wrapper.
+                    return ExtractWrapperByRegex(value) ?? value;
+                }
+                using (doc)
+                {
+                    var root = doc.RootElement;
+                    if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
+                    {
+                        value = root[0].GetRawText();
+                        continue;
+                    }
+                    if (root.ValueKind != JsonValueKind.Object) return value;
+
+                    if (root.TryGetProperty("enhancedValue", out var ev))
+                    {
+                        if (ev.ValueKind == JsonValueKind.String) return ev.GetString() ?? value;
+                        return ev.GetRawText();
+                    }
+                    if (root.TryGetProperty("output", out var op))
+                    {
+                        if (op.ValueKind == JsonValueKind.String)
+                        {
+                            var s = op.GetString() ?? "";
+                            var st = s.TrimStart();
+                            if (st.StartsWith('{') || st.StartsWith('['))
+                            { value = s; continue; }
+                            return s;
+                        }
+                        if (op.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                        { value = op.GetRawText(); continue; }
+                    }
+                    if (root.TryGetProperty("data", out var data) &&
+                        data.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                    { value = data.GetRawText(); continue; }
+                    return value;
+                }
+            }
+            return value;
+        }
+
+        // Regex fallback for malformed JSON envelopes. AI agents occasionally emit JSON that has
+        // unescaped quotes or stray control chars inside the enhancedValue string; JsonDocument.Parse
+        // rejects those, so we extract the value with a non-greedy regex tolerant of newlines.
+        // Returns null if no recognized wrapper key is found.
+        private static string? ExtractWrapperByRegex(string raw)
+        {
+            // Try enhancedValue first, then output. Both can contain escaped quotes inside.
+            foreach (var key in new[] { "enhancedValue", "output" })
+            {
+                var pattern = "\"" + key + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"";
+                var m = System.Text.RegularExpressions.Regex.Match(raw, pattern,
+                    System.Text.RegularExpressions.RegexOptions.Singleline);
+                if (m.Success)
+                {
+                    var inner = m.Groups[1].Value;
+                    // Decode JSON string escapes manually since we extracted via regex.
+                    inner = inner
+                        .Replace("\\n", "\n")
+                        .Replace("\\r", "\r")
+                        .Replace("\\t", "\t")
+                        .Replace("\\\"", "\"")
+                        .Replace("\\\\", "\\");
+                    return inner;
+                }
+            }
+            return null;
         }
 
         /// <summary>

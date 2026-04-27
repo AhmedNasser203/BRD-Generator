@@ -3,7 +3,6 @@ using System.Data;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using DocumentAiGenerator.Hubs;
 using DocumentAiGenerator.Services;
 using DocumentAiGenerator.Repositories;
 using DocumentAiGenerator.Middlewares;
@@ -48,16 +47,10 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 builder.Services.AddAuthorization();
 
 // ---------------------------------------------------------------------------
-// SignalR
+// SSE (replaces SignalR)
 // ---------------------------------------------------------------------------
 
-builder.Services.AddSignalR(options =>
-{
-    options.EnableDetailedErrors = true;
-    options.KeepAliveInterval = TimeSpan.FromSeconds(15);
-    options.ClientTimeoutInterval = TimeSpan.FromSeconds(30);
-    options.HandshakeTimeout = TimeSpan.FromSeconds(15);
-});
+builder.Services.AddSingleton<SseConnectionManager>();
 
 // ---------------------------------------------------------------------------
 // Configuration and DB Connection
@@ -142,6 +135,30 @@ builder.Services.AddScoped<QualityRepository>(p =>
     new QualityRepository(connectionString, p.GetRequiredService<ILogger<QualityRepository>>()));
 
 // ---------------------------------------------------------------------------
+// BRS Agent Revamp (004) - Process Repository
+// ---------------------------------------------------------------------------
+
+builder.Services.AddScoped<ProcessRepository>(p =>
+    new ProcessRepository(connectionString, p.GetRequiredService<ILogger<ProcessRepository>>()));
+
+// ---------------------------------------------------------------------------
+// 005 - Use Case Repository
+// ---------------------------------------------------------------------------
+
+builder.Services.AddScoped<UseCaseRepository>(p =>
+    new UseCaseRepository(connectionString, p.GetRequiredService<ILogger<UseCaseRepository>>()));
+
+builder.Services.AddScoped<PromptRepository>(p =>
+    new PromptRepository(connectionString, p.GetRequiredService<ILogger<PromptRepository>>()));
+
+// ---------------------------------------------------------------------------
+// AI Orchestration Service (004)
+// ---------------------------------------------------------------------------
+
+builder.Services.AddScoped<AiOrchestrationService>();
+builder.Services.AddScoped<IAiOrchestrationService>(p => p.GetRequiredService<AiOrchestrationService>());
+
+// ---------------------------------------------------------------------------
 // Business Services
 // ---------------------------------------------------------------------------
 
@@ -156,13 +173,16 @@ builder.Services.AddScoped<GeneratedDocumentService>();
 builder.Services.AddScoped<IQualityAnalysisService, QualityAnalysisService>();
 builder.Services.AddScoped<WizardStateService>();
 builder.Services.AddScoped<BackgroundAiProcessor>();
-builder.Services.AddScoped<BriefToDocumentService>();
+builder.Services.AddScoped<IDocumentImportService, BrsImportService>();
+builder.Services.AddScoped<BrsQualityAuditService>();
+builder.Services.AddScoped<BrsExportService>();
 
 // ---------------------------------------------------------------------------
 // Health Check + Background Jobs
 // ---------------------------------------------------------------------------
 
 builder.Services.AddHostedService<SessionCleanupService>();
+builder.Services.AddHostedService<TemplateInitializer>();
 
 //builder.Services.AddHealthChecks()
 //    .AddCheck<DynamicDocumentsHealthCheck>("dynamic_documents")
@@ -234,12 +254,11 @@ app.UseAuthorization();
 // ---------------------------------------------------------------------------
 
 app.MapControllerRoute("default", "{controller=Chat}/{action=Index}/{id?}");
+app.MapControllerRoute("chat_session", "Chat/{sessionId}", new { controller = "Chat", action = "Index" });
 
 //app.MapControllerRoute("documents", "Documents/{action=Index}/{id?}", new { controller = "Documents" });
 
 //app.MapControllerRoute("admin", "Admin/{controller=Sections}/{action=Index}/{id?}");
-
-app.MapHub<ChatHub>("/chathub");
 
 app.MapGet("/", (HttpContext context) =>
 {

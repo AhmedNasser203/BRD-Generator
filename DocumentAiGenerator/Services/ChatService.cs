@@ -595,7 +595,7 @@ namespace DocumentAiGenerator.Services
                         // Saved state
                         GeneratedFieldId = saved?.GeneratedFieldId ?? 0,
                         CurrentValue = saved?.FieldValue,
-                        AiEnhancedValue = saved?.AiEnhancedValue,
+                        AiEnhancedValue = saved?.AiEnhancedValue is { } aev ? GeneratedDocumentRepository.SanitizeEnhancedValue(aev) : null,
                         AiProcessingStatus = saved?.AiProcessingStatus ?? 0,
                         AiContradictions = saved?.AiContradictions,
                         AiSuggestions = saved?.AiSuggestions
@@ -617,6 +617,7 @@ namespace DocumentAiGenerator.Services
                 {
                     SectionId = sectionId,
                     SectionName = section.DisplayName,
+                    SectionCode = section.Code ?? string.Empty,
                     Status = sectionState?.Status ?? "not_started",
                     Fields = fieldWithValues
                 };

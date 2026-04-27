@@ -5,6 +5,7 @@ using DocumentAiGenerator.Services;
 using DocumentAiGenerator.Models;
 using DocumentAiGenerator.Repositories;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace DocumentAiGenerator.Controllers
 {
@@ -17,9 +18,16 @@ namespace DocumentAiGenerator.Controllers
         private readonly IVersioningService _versioningService;
         private readonly IQualityAnalysisService _qualityAnalysisService;
         private readonly WizardStateService _wizardStateService;
+        private readonly IContextBuilderService _contextBuilderService;
+        private readonly AiOrchestrationService _aiOrchestrationService;
+        private readonly BrsExportService _brsExportService;
         private readonly IConfiguration _configuration;
         private readonly ILogger<ChatController> _logger;
         private readonly IHttpContextAccessor _httpContextAccessor;
+        private readonly UseCaseRepository _ucRepo;
+        private readonly N8nService _n8nService;
+        private readonly SseConnectionManager _sse;
+        private readonly BackgroundAiProcessor _bgAi;
 
         public ChatController(
             ChatService chatService,
@@ -28,9 +36,16 @@ namespace DocumentAiGenerator.Controllers
             IVersioningService versioningService,
             IQualityAnalysisService qualityAnalysisService,
             WizardStateService wizardStateService,
+            IContextBuilderService contextBuilderService,
+            AiOrchestrationService aiOrchestrationService,
+            BrsExportService brsExportService,
             IConfiguration configuration,
             ILogger<ChatController> logger,
-            IHttpContextAccessor httpContextAccessor)
+            IHttpContextAccessor httpContextAccessor,
+            UseCaseRepository ucRepo,
+            N8nService n8nService,
+            SseConnectionManager sse,
+            BackgroundAiProcessor bgAi)
         {
             _chatService = chatService;
             _docxGeneratorService = docxGeneratorService;
@@ -38,9 +53,16 @@ namespace DocumentAiGenerator.Controllers
             _versioningService = versioningService;
             _qualityAnalysisService = qualityAnalysisService;
             _wizardStateService = wizardStateService;
+            _contextBuilderService = contextBuilderService;
+            _aiOrchestrationService = aiOrchestrationService;
+            _brsExportService = brsExportService;
             _configuration = configuration;
             _logger = logger;
             _httpContextAccessor = httpContextAccessor;
+            _ucRepo = ucRepo;
+            _n8nService = n8nService;
+            _sse = sse;
+            _bgAi = bgAi;
         }
 
         #region Helper Methods
@@ -59,13 +81,41 @@ namespace DocumentAiGenerator.Controllers
             var session = await _chatService.GetSessionAsync(sessionId, userId);
             return session != null;
         }
+
+        private static readonly JsonSerializerOptions _jsonCI = new() { PropertyNameCaseInsensitive = true };
+
+        private static T? TryParseAs<T>(object? data) where T : class
+        {
+            if (data == null) return null;
+            try { return JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(data), _jsonCI); }
+            catch { return null; }
+        }
+
+        private static List<T>? TryParseList<T>(object? data, string? wrapperKey = null)
+        {
+            if (data == null) return null;
+            try
+            {
+                var json = JsonSerializer.Serialize(data);
+                if (json.TrimStart().StartsWith('['))
+                    return JsonSerializer.Deserialize<List<T>>(json, _jsonCI);
+                if (wrapperKey != null)
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    if (doc.RootElement.TryGetProperty(wrapperKey, out var arr))
+                        return JsonSerializer.Deserialize<List<T>>(arr.GetRawText(), _jsonCI);
+                }
+            }
+            catch { }
+            return null;
+        }
         #endregion
 
         #region MVC Views
         /// <summary>
         /// الصفحة الرئيسية لمولد الوثائق
         /// </summary>
-        public async Task<IActionResult> Index()
+        public async Task<IActionResult> Index(string? sessionId = null)
         {
             try
             {
@@ -76,12 +126,15 @@ namespace DocumentAiGenerator.Controllers
                     return RedirectToAction("Login", "Auth");
                 }
 
-                // تمرير بيانات المستخدم إلى الـ View
                 ViewBag.UserId = userId;
                 ViewBag.UserName = User.FindFirst(ClaimTypes.Name)?.Value ?? "المستخدم";
                 ViewBag.UserEmail = User.FindFirst(ClaimTypes.Email)?.Value;
                 ViewBag.ArabicName = User.FindFirst("ArabicName")?.Value;
                 ViewBag.EnglishName = User.FindFirst("EnglishName")?.Value;
+                // Pass sessionId from route or query string to JS
+                ViewBag.InitialSessionId = sessionId
+                    ?? HttpContext.Request.Query["sessionId"].FirstOrDefault()
+                    ?? string.Empty;
 
                 return View();
             }
@@ -460,6 +513,37 @@ namespace DocumentAiGenerator.Controllers
                 return StatusCode(500, new { error = "حدث خطأ أثناء جلب قوالب الوثائق" });
             }
         }
+
+        [AllowAnonymous][HttpGet("api/dev/docx/{sessionId}")]
+        public async Task<IActionResult> DevDocx(string sessionId)
+        {
+            var b = await _docxGeneratorService.GenerateDocxAsync(sessionId, new DocxGenerationOptions { Format = "docx" });
+            return File(b, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", $"BRD_{sessionId}.docx");
+        }
+
+        /// <summary>
+        /// Download a generated DOCX document directly.
+        /// </summary>
+        [HttpGet("api/chat/document-sessions/{sessionId}/download-docx")]
+        public async Task<IActionResult> DownloadDocx(string sessionId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+
+                var fileBytes = await _docxGeneratorService.GenerateDocxAsync(sessionId, new DocxGenerationOptions { Format = "docx" });
+                return File(fileBytes,
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    $"BRD_{sessionId}.docx");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error downloading DOCX for session {SessionId}", sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء إنشاء الملف" });
+            }
+        }
         #endregion
 
         #region Bookmarks API
@@ -713,6 +797,39 @@ namespace DocumentAiGenerator.Controllers
 
         #endregion
 
+        // ── Field AI Instructions (read-only, any authenticated user) ────────
+
+        [HttpGet("api/chat/fields/{fieldCode}/ai-instructions")]
+        public async Task<IActionResult> GetFieldAiInstructions(string fieldCode,
+            [FromServices] PromptRepository promptRepository)
+        {
+            try
+            {
+                var prompt = await promptRepository.GetFieldPromptAsync(fieldCode);
+                if (prompt == null)
+                    return Ok(new { success = true, data = (object?)null });
+
+                return Ok(new
+                {
+                    success = true,
+                    data = new
+                    {
+                        prompt.FieldCode,
+                        prompt.DisplayName,
+                        enhancedPrompt = prompt.EnhancedPrompt,
+                        modelHint = prompt.ModelHint,
+                        outputFormat = prompt.OutputFormat,
+                        exampleOutput = prompt.ExampleOutput
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error loading AI instructions for {FieldCode}", fieldCode);
+                return BadRequest(new { success = false, error = ex.Message });
+            }
+        }
+
         // ── Upload & Parse: Extract text from uploaded DOCX ──────────────────
 
         [HttpPost]
@@ -768,6 +885,820 @@ namespace DocumentAiGenerator.Controllers
                 return StatusCode(500, new { error = $"Error extracting text: {ex.Message}" });
             }
         }
+
+        /// <summary>
+        /// Enhance a field value using AI with context from completed fields (US4)
+        /// </summary>
+        [HttpPost("api/ai/enhance-field")]
+        public async Task<ActionResult<object>> EnhanceField([FromBody] EnhanceFieldRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId))
+                    return Unauthorized();
+
+                if (request == null || string.IsNullOrEmpty(request.SessionId))
+                    return BadRequest(new { error = "بيانات الطلب غير صحيحة" });
+
+                if (!await ValidateUserAccess(request.SessionId, userId))
+                    return Forbid();
+
+                // Build context from completed fields using ContextBuilderService
+                var contextFields = await _contextBuilderService.BuildContextAsync(
+                    request.SessionId,
+                    request.DisplayName,
+                    request.SectionName);
+
+                // Create a field DTO for the orchestration service
+                var fieldDto = new GeneratedDocumentFieldDto
+                {
+                    FieldId = request.FieldId,
+                    FieldCode = request.FieldCode,
+                    DisplayName = request.DisplayName,
+                    FieldValue = request.FieldValue ?? "",
+                    Prompt = "" // Will be loaded from DB by prompt repository
+                };
+
+                // Call AI orchestration service
+                var result = await _aiOrchestrationService.EnhanceFieldAsync(
+                    fieldDto,
+                    contextFields,
+                    request.ProjectName,
+                    request.DocumentType);
+
+                if (!result.Success)
+                {
+                    return BadRequest(new { success = false, error = result.ErrorMessage });
+                }
+
+                return Ok(new
+                {
+                    success = true,
+                    data = new
+                    {
+                        enhancedValue = result.EnhancedValue,
+                        originalValue = result.OriginalValue,
+                        contradictions = result.Contradictions ?? new List<ContradictionDto>(),
+                        suggestions = result.Suggestions ?? new List<string>()
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error enhancing field {FieldCode} for session {SessionId}", request.FieldCode, request.SessionId);
+                return StatusCode(500, new { success = false, error = "حدث خطأ أثناء التحسين" });
+            }
+        }
+
+        /// <summary>
+        /// Export BRS document to DOCX (US7 - T089)
+        /// </summary>
+        [HttpPost("api/documents/{sessionId}/export")]
+        public async Task<IActionResult> ExportDocument(string sessionId, [FromForm] string? projectName)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId))
+                    return Unauthorized();
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+                if (session == null)
+                    return NotFound(new { error = "Session not found" });
+
+                // Generate DOCX
+                var docxBytes = await _brsExportService.ExportAsync(
+                    sessionId,
+                    projectName ?? session.ProjectName ?? "وثيقة متطلبات الأعمال",
+                    "BRS");
+
+                // Return file download
+                var fileName = $"{session.ProjectName?.Replace(" ", "_") ?? "BRS_Document"}_{DateTime.UtcNow:yyyyMMddHHmmss}.docx";
+                return File(docxBytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", fileName);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error exporting document for session {SessionId}", sessionId);
+                return StatusCode(500, new { error = $"Export failed: {ex.Message}" });
+            }
+        }
+
+         #region Use Cases API
+
+        // ── List / CRUD ───────────────────────────────────────────────────────
+
+        [HttpGet("api/uc/{sessionId}")]
+        public async Task<ActionResult<List<UseCaseSummaryDto>>> GetUseCases(string sessionId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+
+                return Ok(await _ucRepo.GetUseCasesBySessionIdAsync(sessionId));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting use cases for session {SessionId}", sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء جلب حالات الاستخدام" });
+            }
+        }
+
+        [HttpPost("api/uc/{sessionId}")]
+        public async Task<ActionResult<UseCaseDetailDto>> CreateUseCase(string sessionId, [FromBody] CreateUseCaseRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (request == null) return BadRequest(new { error = "بيانات غير صحيحة" });
+
+                var id = await _ucRepo.CreateUseCaseAsync(sessionId, request);
+                var created = await _ucRepo.GetUseCaseByIdAsync(id);
+                return Ok(created);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error creating use case for session {SessionId}", sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء إنشاء حالة الاستخدام" });
+            }
+        }
+
+        [HttpGet("api/uc/{sessionId}/{id:int}")]
+        public async Task<ActionResult<UseCaseDetailDto>> GetUseCase(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var uc = await _ucRepo.GetUseCaseByIdAsync(id);
+                if (uc == null) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+                return Ok(uc);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error getting use case {Id} for session {SessionId}", id, sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء جلب حالة الاستخدام" });
+            }
+        }
+
+        [HttpPut("api/uc/{sessionId}/{id:int}")]
+        public async Task<ActionResult> UpdateUseCase(string sessionId, int id, [FromBody] UpdateUseCaseMainDataRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+                if (request == null) return BadRequest(new { error = "بيانات غير صحيحة" });
+
+                var success = await _ucRepo.UpdateUseCaseMainDataAsync(id, request);
+                if (!success) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+                return Ok(new { success = true });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error updating use case {Id} for session {SessionId}", id, sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء تحديث حالة الاستخدام" });
+            }
+        }
+
+        [HttpDelete("api/uc/{sessionId}/{id:int}")]
+        public async Task<ActionResult> DeleteUseCase(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var success = await _ucRepo.DeleteUseCaseAsync(id);
+                if (!success) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+                return Ok(new { success = true });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error deleting use case {Id} for session {SessionId}", id, sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء حذف حالة الاستخدام" });
+            }
+        }
+
+        [HttpPut("api/uc/{sessionId}/reorder")]
+        public async Task<ActionResult> ReorderUseCases(string sessionId, [FromBody] ReorderUseCasesRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (request?.UseCaseIds == null) return BadRequest(new { error = "بيانات غير صحيحة" });
+
+                var success = await _ucRepo.ReorderUseCasesAsync(sessionId, request.UseCaseIds);
+                return Ok(new { success });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error reordering use cases for session {SessionId}", sessionId);
+                return StatusCode(500, new { error = "حدث خطأ أثناء إعادة ترتيب حالات الاستخدام" });
+            }
+        }
+
+        // ── Tab CRUD ──────────────────────────────────────────────────────────
+
+        [HttpPut("api/uc/{sessionId}/{id:int}/business-rules")]
+        public async Task<ActionResult> SaveBusinessRules(string sessionId, int id, [FromBody] UpdateUcBusinessRulesRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+                if (request == null) return BadRequest(new { error = "بيانات غير صحيحة" });
+
+                var count = await _ucRepo.BatchReplaceBusinessRulesAsync(id, request.Rules);
+                return Ok(new { success = true, count });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error saving business rules for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء حفظ قواعد الأعمال" });
+            }
+        }
+
+        [HttpPut("api/uc/{sessionId}/{id:int}/screen-fields")]
+        public async Task<ActionResult> SaveScreenFields(string sessionId, int id, [FromBody] UpdateUcScreenFieldsRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+                if (request == null) return BadRequest(new { error = "بيانات غير صحيحة" });
+
+                var count = await _ucRepo.BatchReplaceScreenFieldsAsync(id, request.Fields);
+                return Ok(new { success = true, count });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error saving screen fields for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء حفظ حقول الشاشة" });
+            }
+        }
+
+        [HttpPut("api/uc/{sessionId}/{id:int}/system-messages")]
+        public async Task<ActionResult> SaveSystemMessages(string sessionId, int id, [FromBody] UpdateUcSystemMessagesRequest request)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+                if (request == null) return BadRequest(new { error = "بيانات غير صحيحة" });
+
+                var count = await _ucRepo.BatchReplaceSystemMessagesAsync(id, request.Messages);
+                return Ok(new { success = true, count });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error saving system messages for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء حفظ رسائل النظام" });
+            }
+        }
+
+        // ── AI Agents ─────────────────────────────────────────────────────────
+
+        [HttpPost("api/uc/{sessionId}/{id:int}/ai/main-data")]
+        public async Task<ActionResult> AiMainData(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var uc = await _ucRepo.GetUseCaseByIdAsync(id);
+                if (uc == null) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+                var systemName = session?.ProjectName ?? string.Empty;
+
+                static string? Nz(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+                var resp = await _n8nService.CallUcMainDataAgentAsync(new UcMainDataAgentRequest
+                {
+                    SystemName = systemName,
+                    UcTitle = uc.Title,
+                    UcDescription = Nz(uc.Description),
+                    UcRole = Nz(uc.Role),
+                    UcType = Nz(uc.UcType),
+                    UcInputs = Nz(uc.Inputs),
+                    UcOutputs = Nz(uc.Outputs),
+                    UcIntegrationPoints = Nz(uc.IntegrationPoints),
+                    UcReporting = Nz(uc.ReportingRequirements),
+                    UcNotes = Nz(uc.Notes)
+                });
+
+                if (!resp.Success)
+                    return BadRequest(new { success = false, error = resp.Error });
+
+                await _ucRepo.SaveAiEnhancedDataAsync(id, JsonSerializer.Serialize(resp.Data));
+
+                var update = TryParseAs<UpdateUseCaseMainDataRequest>(resp.Data);
+                if (update != null)
+                    await _ucRepo.UpdateUseCaseMainDataAsync(id, update);
+
+                return Ok(new { success = true, data = resp.Data });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error calling UC main data agent for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء تشغيل وكيل البيانات الرئيسية" });
+            }
+        }
+
+        [HttpPost("api/uc/{sessionId}/{id:int}/ai/business-rules")]
+        public async Task<ActionResult> AiBusinessRules(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var uc = await _ucRepo.GetUseCaseByIdAsync(id);
+                if (uc == null) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+
+                object? mainData = null;
+                if (!string.IsNullOrEmpty(uc.AiEnhancedData))
+                    mainData = JsonSerializer.Deserialize<object>(uc.AiEnhancedData);
+
+                static string? Nz2(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+                var resp = await _n8nService.CallUcBusinessRulesAgentAsync(new UcBusinessRulesAgentRequest
+                {
+                    SystemName = session?.ProjectName ?? string.Empty,
+                    UcTitle = uc.Title,
+                    UcType = Nz2(uc.UcType),
+                    UcRole = Nz2(uc.Role),
+                    UcDescription = Nz2(uc.Description),
+                    MainData = mainData,
+                    ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : null
+                });
+
+                if (!resp.Success)
+                    return BadRequest(new { success = false, error = resp.Error });
+
+                var rules = TryParseList<UcBusinessRuleInputDto>(resp.Data, "businessRules");
+                if (rules != null && rules.Count > 0)
+                    await _ucRepo.BatchReplaceBusinessRulesAsync(id, rules);
+
+                return Ok(new { success = true, data = resp.Data, count = rules?.Count ?? 0 });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error calling UC business rules agent for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء تشغيل وكيل قواعد الأعمال" });
+            }
+        }
+
+        [HttpPost("api/uc/{sessionId}/{id:int}/ai/screen-fields")]
+        public async Task<ActionResult> AiScreenFields(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var uc = await _ucRepo.GetUseCaseByIdAsync(id);
+                if (uc == null) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+
+                object? mainData = null;
+                if (!string.IsNullOrEmpty(uc.AiEnhancedData))
+                    mainData = JsonSerializer.Deserialize<object>(uc.AiEnhancedData);
+
+                static string? Nz3(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+                var resp = await _n8nService.CallUcScreenFieldsAgentAsync(new UcScreenFieldsAgentRequest
+                {
+                    SystemName = session?.ProjectName ?? string.Empty,
+                    UcTitle = uc.Title,
+                    UcType = Nz3(uc.UcType),
+                    UcRole = Nz3(uc.Role),
+                    UcDescription = Nz3(uc.Description),
+                    MainData = mainData,
+                    BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : null
+                });
+
+                if (!resp.Success)
+                    return BadRequest(new { success = false, error = resp.Error });
+
+                var fields = TryParseList<UcScreenFieldInputDto>(resp.Data, "screenFields");
+                if (fields != null && fields.Count > 0)
+                    await _ucRepo.BatchReplaceScreenFieldsAsync(id, fields);
+
+                return Ok(new { success = true, data = resp.Data, count = fields?.Count ?? 0 });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error calling UC screen fields agent for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء تشغيل وكيل حقول الشاشة" });
+            }
+        }
+
+        [HttpPost("api/uc/{sessionId}/{id:int}/ai/system-messages")]
+        public async Task<ActionResult> AiSystemMessages(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var uc = await _ucRepo.GetUseCaseByIdAsync(id);
+                if (uc == null) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+
+                object? mainData = null;
+                if (!string.IsNullOrEmpty(uc.AiEnhancedData))
+                    mainData = JsonSerializer.Deserialize<object>(uc.AiEnhancedData);
+
+                static string? Nz4(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+                var resp = await _n8nService.CallUcSystemMessagesAgentAsync(new UcSystemMessagesAgentRequest
+                {
+                    SystemName = session?.ProjectName ?? string.Empty,
+                    UcTitle = uc.Title,
+                    UcType = Nz4(uc.UcType),
+                    UcRole = Nz4(uc.Role),
+                    MainData = mainData,
+                    ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : null,
+                    BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : null
+                });
+
+                if (!resp.Success)
+                    return BadRequest(new { success = false, error = resp.Error });
+
+                var messages = TryParseList<UcSystemMessageInputDto>(resp.Data, "systemMessages");
+                if (messages != null && messages.Count > 0)
+                    await _ucRepo.BatchReplaceSystemMessagesAsync(id, messages);
+
+                return Ok(new { success = true, data = resp.Data, count = messages?.Count ?? 0 });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error calling UC system messages agent for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء تشغيل وكيل رسائل النظام" });
+            }
+        }
+
+        /// <summary>Run all 4 UC AI agents in sequence: Main Data → BRs → Screen Fields → System Messages</summary>
+        [HttpPost("api/uc/{sessionId}/{id:int}/ai/all")]
+        public async Task<ActionResult> AiAllAgents(string sessionId, int id)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+                if (!await _ucRepo.BelongsToSessionAsync(id, sessionId)) return Forbid();
+
+                var uc = await _ucRepo.GetUseCaseByIdAsync(id);
+                if (uc == null) return NotFound(new { error = "حالة الاستخدام غير موجودة" });
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+                var systemName = session?.ProjectName ?? string.Empty;
+                var results = new Dictionary<string, object?>();
+                static string? NzA(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+                // ── Agent 1: Main Data ────────────────────────────────────────
+                var mainDataResp = await _n8nService.CallUcMainDataAgentAsync(new UcMainDataAgentRequest
+                {
+                    SystemName = systemName,
+                    UcTitle = uc.Title,
+                    UcDescription = NzA(uc.Description),
+                    UcRole = NzA(uc.Role),
+                    UcType = NzA(uc.UcType),
+                    UcInputs = NzA(uc.Inputs),
+                    UcOutputs = NzA(uc.Outputs),
+                    UcIntegrationPoints = NzA(uc.IntegrationPoints),
+                    UcReporting = NzA(uc.ReportingRequirements),
+                    UcNotes = NzA(uc.Notes)
+                });
+
+                if (mainDataResp.Success)
+                {
+                    await _ucRepo.SaveAiEnhancedDataAsync(id, JsonSerializer.Serialize(mainDataResp.Data));
+                    var upd = TryParseAs<UpdateUseCaseMainDataRequest>(mainDataResp.Data);
+                    if (upd != null) await _ucRepo.UpdateUseCaseMainDataAsync(id, upd);
+                    results["mainData"] = mainDataResp.Data;
+                }
+                else { results["mainDataError"] = mainDataResp.Error; }
+
+                // Reload so Agent 2 sees fresh data
+                uc = await _ucRepo.GetUseCaseByIdAsync(id) ?? uc;
+
+                // ── Agent 2: Business Rules ───────────────────────────────────
+                var brResp = await _n8nService.CallUcBusinessRulesAgentAsync(new UcBusinessRulesAgentRequest
+                {
+                    SystemName = systemName,
+                    UcTitle = uc.Title,
+                    UcType = NzA(uc.UcType),
+                    UcRole = NzA(uc.Role),
+                    UcDescription = NzA(uc.Description),
+                    MainData = mainDataResp.Success ? mainDataResp.Data : null
+                });
+
+                List<UcBusinessRuleInputDto>? parsedRules = null;
+                if (brResp.Success)
+                {
+                    parsedRules = TryParseList<UcBusinessRuleInputDto>(brResp.Data, "businessRules");
+                    if (parsedRules != null && parsedRules.Count > 0)
+                        await _ucRepo.BatchReplaceBusinessRulesAsync(id, parsedRules);
+                    results["businessRules"] = brResp.Data;
+                }
+                else { results["businessRulesError"] = brResp.Error; }
+
+                // ── Agent 3: Screen Fields (skip for action-only) ─────────────
+                List<UcScreenFieldInputDto>? parsedFields = null;
+                if (uc.UcType != "action-only")
+                {
+                    var sfResp = await _n8nService.CallUcScreenFieldsAgentAsync(new UcScreenFieldsAgentRequest
+                    {
+                        SystemName = systemName,
+                        UcTitle = uc.Title,
+                        UcType = NzA(uc.UcType),
+                        UcRole = NzA(uc.Role),
+                        UcDescription = NzA(uc.Description),
+                        MainData = mainDataResp.Success ? mainDataResp.Data : null,
+                        BusinessRules = parsedRules?.Cast<object>().ToList()
+                    });
+
+                    if (sfResp.Success)
+                    {
+                        parsedFields = TryParseList<UcScreenFieldInputDto>(sfResp.Data, "screenFields");
+                        if (parsedFields != null && parsedFields.Count > 0)
+                            await _ucRepo.BatchReplaceScreenFieldsAsync(id, parsedFields);
+                        results["screenFields"] = sfResp.Data;
+                    }
+                    else { results["screenFieldsError"] = sfResp.Error; }
+
+                    // Reload so Agent 4 sees linked screen fields from DB
+                    uc = await _ucRepo.GetUseCaseByIdAsync(id) ?? uc;
+                }
+
+                // ── Agent 4: System Messages ──────────────────────────────────
+                var smResp = await _n8nService.CallUcSystemMessagesAgentAsync(new UcSystemMessagesAgentRequest
+                {
+                    SystemName = systemName,
+                    UcTitle = uc.Title,
+                    UcType = NzA(uc.UcType),
+                    UcRole = NzA(uc.Role),
+                    MainData = mainDataResp.Success ? mainDataResp.Data : null,
+                    ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : parsedFields?.Cast<object>().ToList(),
+                    BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : parsedRules?.Cast<object>().ToList()
+                });
+
+                if (smResp.Success)
+                {
+                    var msgs = TryParseList<UcSystemMessageInputDto>(smResp.Data, "systemMessages");
+                    if (msgs != null && msgs.Count > 0)
+                        await _ucRepo.BatchReplaceSystemMessagesAsync(id, msgs);
+                    results["systemMessages"] = smResp.Data;
+                }
+                else { results["systemMessagesError"] = smResp.Error; }
+
+                return Ok(new { success = true, results });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error running all UC agents for use case {Id}", id);
+                return StatusCode(500, new { error = "حدث خطأ أثناء تشغيل وكلاء الذكاء الاصطناعي" });
+            }
+        }
+
+        // ── Final review: orchestrates all UC agents that haven't been enriched yet ──
+        // Returns 202 immediately and streams progress over SSE as `reviewProgress`,
+        // ending with `reviewDone`. The client opens the review screen when this fires.
+        [HttpPost("api/sessions/{sessionId}/finalize-review")]
+        public async Task<ActionResult> FinalizeReview(string sessionId)
+        {
+            try
+            {
+                var userId = GetCurrentUserId();
+                if (string.IsNullOrEmpty(userId)) return Unauthorized();
+                if (!await ValidateUserAccess(sessionId, userId)) return Forbid();
+
+                var session = await _chatService.GetSessionAsync(sessionId, userId);
+                var systemName = session?.ProjectName ?? string.Empty;
+
+                var ucSummaries = await _ucRepo.GetUseCasesBySessionIdAsync(sessionId);
+                var ucList = new List<UseCaseDetailDto>();
+                foreach (var u in ucSummaries)
+                {
+                    var d = await _ucRepo.GetUseCaseByIdAsync(u.Id);
+                    if (d != null) ucList.Add(d);
+                }
+
+                // A UC needs enrichment if any of: no AI main-data, no business rules,
+                // no screen fields (when not action-only), or no system messages.
+                bool NeedsEnrichment(UseCaseDetailDto uc) =>
+                    uc.BusinessRules.Count == 0
+                    || (uc.UcType != "action-only" && uc.ScreenFields.Count == 0)
+                    || uc.SystemMessages.Count == 0;
+
+                var pending = ucList.Where(NeedsEnrichment).ToList();
+
+                // Find fields that still need AI enrichment (DataProcessingTypeId == 2, status != Complete)
+                var allFields = (await _generatedDocumentRepository.GetGeneratedFieldsAsync(sessionId)).ToList();
+                var pendingFields = allFields
+                    .Where(f => f.DataProcessingTypeId == 2 && f.AiProcessingStatus != 2)
+                    .ToList();
+
+                int total = pending.Count + pendingFields.Count;
+
+                if (total == 0)
+                {
+                    _sse.Push(userId, "reviewDone", new { sessionId, total = 0, processed = 0 });
+                    return Accepted(new { success = true, total = 0, ucCount = 0, fieldCount = 0 });
+                }
+
+                // Kick off pending-field enrichment per section (fire-and-forget). The
+                // BackgroundAiProcessor pushes FieldProcessingComplete/Failed events as each
+                // field finishes; the UI uses those alongside our reviewProgress events.
+                if (pendingFields.Count > 0)
+                {
+                    foreach (var grp in pendingFields.GroupBy(f => f.SectionId ?? 0))
+                    {
+                        _bgAi.ProcessSectionFieldsAsync(
+                            sessionId,
+                            grp.Key,
+                            grp.ToList(),
+                            userId,
+                            session?.ProjectName);
+                    }
+                }
+
+                // Fire-and-forget UC orchestration (fields run in parallel via BackgroundAiProcessor)
+                int ucTotal = pending.Count;
+                _ = Task.Run(async () =>
+                {
+                    int done = 0;
+                    foreach (var uc in pending)
+                    {
+                        _sse.Push(userId, "reviewProgress", new
+                        {
+                            sessionId,
+                            kind = "uc",
+                            current = done,
+                            total = ucTotal,
+                            currentItem = uc.Title,
+                            phase = "starting"
+                        });
+
+                        try
+                        {
+                            await RunAllAgentsForUcAsync(sessionId, uc.Id, systemName);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex, "Finalize review: agent run failed for UC {Id}", uc.Id);
+                        }
+
+                        done++;
+                        _sse.Push(userId, "reviewProgress", new
+                        {
+                            sessionId,
+                            kind = "uc",
+                            current = done,
+                            total = ucTotal,
+                            currentItem = uc.Title,
+                            phase = "done"
+                        });
+                    }
+                    _sse.Push(userId, "reviewDone", new { sessionId, total = ucTotal, processed = done });
+                });
+
+                return Accepted(new
+                {
+                    success = true,
+                    total,
+                    ucCount = pending.Count,
+                    fieldCount = pendingFields.Count
+                });
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error starting finalize review for session {SessionId}", sessionId);
+                return StatusCode(500, new { error = "تعذر بدء المراجعة الذكية" });
+            }
+        }
+
+        // Same orchestration as AiAllAgents but reusable inside FinalizeReview.
+        // We re-fetch the UC between agents because each agent persists into the same row.
+        private async Task RunAllAgentsForUcAsync(string sessionId, int ucId, string systemName)
+        {
+            static string? Nz(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
+
+            var uc = await _ucRepo.GetUseCaseByIdAsync(ucId);
+            if (uc == null) return;
+
+            var mainDataResp = await _n8nService.CallUcMainDataAgentAsync(new UcMainDataAgentRequest
+            {
+                SystemName = systemName,
+                UcTitle = uc.Title,
+                UcDescription = Nz(uc.Description),
+                UcRole = Nz(uc.Role),
+                UcType = Nz(uc.UcType),
+                UcInputs = Nz(uc.Inputs),
+                UcOutputs = Nz(uc.Outputs),
+                UcIntegrationPoints = Nz(uc.IntegrationPoints),
+                UcReporting = Nz(uc.ReportingRequirements),
+                UcNotes = Nz(uc.Notes)
+            });
+            if (mainDataResp.Success)
+            {
+                await _ucRepo.SaveAiEnhancedDataAsync(ucId, JsonSerializer.Serialize(mainDataResp.Data));
+                var upd = TryParseAs<UpdateUseCaseMainDataRequest>(mainDataResp.Data);
+                if (upd != null) await _ucRepo.UpdateUseCaseMainDataAsync(ucId, upd);
+            }
+
+            uc = await _ucRepo.GetUseCaseByIdAsync(ucId) ?? uc;
+
+            var brResp = await _n8nService.CallUcBusinessRulesAgentAsync(new UcBusinessRulesAgentRequest
+            {
+                SystemName = systemName,
+                UcTitle = uc.Title,
+                UcType = Nz(uc.UcType),
+                UcRole = Nz(uc.Role),
+                UcDescription = Nz(uc.Description),
+                MainData = mainDataResp.Success ? mainDataResp.Data : null
+            });
+            List<UcBusinessRuleInputDto>? parsedRules = null;
+            if (brResp.Success)
+            {
+                parsedRules = TryParseList<UcBusinessRuleInputDto>(brResp.Data, "businessRules");
+                if (parsedRules != null && parsedRules.Count > 0)
+                    await _ucRepo.BatchReplaceBusinessRulesAsync(ucId, parsedRules);
+            }
+
+            List<UcScreenFieldInputDto>? parsedFields = null;
+            if (uc.UcType != "action-only")
+            {
+                var sfResp = await _n8nService.CallUcScreenFieldsAgentAsync(new UcScreenFieldsAgentRequest
+                {
+                    SystemName = systemName,
+                    UcTitle = uc.Title,
+                    UcType = Nz(uc.UcType),
+                    UcRole = Nz(uc.Role),
+                    UcDescription = Nz(uc.Description),
+                    MainData = mainDataResp.Success ? mainDataResp.Data : null,
+                    BusinessRules = parsedRules?.Cast<object>().ToList()
+                });
+                if (sfResp.Success)
+                {
+                    parsedFields = TryParseList<UcScreenFieldInputDto>(sfResp.Data, "screenFields");
+                    if (parsedFields != null && parsedFields.Count > 0)
+                        await _ucRepo.BatchReplaceScreenFieldsAsync(ucId, parsedFields);
+                }
+                uc = await _ucRepo.GetUseCaseByIdAsync(ucId) ?? uc;
+            }
+
+            var smResp = await _n8nService.CallUcSystemMessagesAgentAsync(new UcSystemMessagesAgentRequest
+            {
+                SystemName = systemName,
+                UcTitle = uc.Title,
+                UcType = Nz(uc.UcType),
+                UcRole = Nz(uc.Role),
+                MainData = mainDataResp.Success ? mainDataResp.Data : null,
+                ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : parsedFields?.Cast<object>().ToList(),
+                BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : parsedRules?.Cast<object>().ToList()
+            });
+            if (smResp.Success)
+            {
+                var msgs = TryParseList<UcSystemMessageInputDto>(smResp.Data, "systemMessages");
+                if (msgs != null && msgs.Count > 0)
+                    await _ucRepo.BatchReplaceSystemMessagesAsync(ucId, msgs);
+            }
+        }
+
+        #endregion
     }
 
     // Request models
@@ -786,5 +1717,17 @@ namespace DocumentAiGenerator.Controllers
     public class UpdateFieldValueRequest
     {
         public string Value { get; set; } = string.Empty;
+    }
+
+    public class EnhanceFieldRequest
+    {
+        public string SessionId { get; set; } = string.Empty;
+        public int FieldId { get; set; }
+        public string FieldCode { get; set; } = string.Empty;
+        public string DisplayName { get; set; } = string.Empty;
+        public string SectionName { get; set; } = string.Empty;
+        public string FieldValue { get; set; } = string.Empty;
+        public string ProjectName { get; set; } = string.Empty;
+        public string DocumentType { get; set; } = "BRS";
     }
 }
