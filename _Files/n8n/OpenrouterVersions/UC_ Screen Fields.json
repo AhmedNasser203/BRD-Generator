@@ -1,0 +1,294 @@
+{
+  "name": "UC: Screen Fields",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "uc-screen-fields",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "34d52e3e-a728-4579-9783-c4f96e5c7957",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -1536,
+        224
+      ],
+      "webhookId": "uc-screen-fields-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\nconst mainData = body.mainData || null;\n\n// Priority: 1) mainData.ucType  2) body.ucType  3) auto-detect from title\nlet ucType = '';\nif (mainData && mainData.ucType && mainData.ucType.trim()) {\n  ucType = mainData.ucType.trim();\n} else if (body.ucType && body.ucType.trim()) {\n  ucType = body.ucType.trim();\n} else {\n  const title = (body.ucTitle || '').toLowerCase();\n  const actionKw      = ['إلغاء','رفض','موافقة','اعتماد','إغلاق','cancel','reject','approve','close'];\n  const integrationKw = ['استعلام تلقائي','ربط تلقائي','تكامل تلقائي','api call','webhook','batch'];\n  const isAction      = actionKw.some(k => title.includes(k));\n  const isIntegration = integrationKw.some(k => title.includes(k));\n  ucType = isIntegration ? 'integration' : isAction ? 'action-only' : 'screen';\n}\n\nconst ucRole = (mainData && mainData.role) || (body.ucRole || '').trim() || 'المستخدم';\n\nconst mainDataSummary = mainData\n  ? [\n      mainData.description      ? `الوصف: ${mainData.description}` : '',\n      mainData.inputs           ? `المدخلات: ${mainData.inputs}` : '',\n      mainData.outputs          ? `المخرجات: ${mainData.outputs}` : '',\n      mainData.integrationPoints? `نقاط التكامل: ${mainData.integrationPoints}` : ''\n    ].filter(Boolean).join('\\n')\n  : '(لم يتم تقديم بيانات من المرحلة الأولى)';\n\nconst businessRules = body.businessRules || [];\nconst validationRulesSummary = businessRules.length > 0\n  ? businessRules\n      .filter(r => r.category === 'validation' || r.category === 'completion')\n      .map(r => `- ${r.code}: ${r.text}`)\n      .join('\\n')\n  : '(لم يتم تقديم قواعد عمل)';\n\nconst existingFields = body.ucScreenFields || [];\nconst existingFieldsSummary = existingFields.length > 0\n  ? 'الحقول المقدمة من المستخدم (أكملها وأضف الناقص):\\n' +\n    existingFields.map(f => `- ${f.code || '?'}: ${f.title} (${f.type || 'Text'}${f.isMandatory ? ', إلزامي' : ''})`).join('\\n')\n  : '(لم يقدم المستخدم حقولاً مسبقاً — ولّد الحقول كاملة من السياق)';\n\nreturn {\n  systemName:            body.systemName    || 'غير محدد',\n  ucTitle:               body.ucTitle       || '',\n  ucDescription:         body.ucDescription || '',\n  ucRole,\n  ucType,\n  isActionOnly:          ucType === 'action-only',\n  mainDataSummary,\n  validationRulesSummary,\n  existingFieldsSummary,\n  existingFields\n};"
+      },
+      "id": "60664781-d5e1-4990-a3bc-f427b6047176",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1248,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "check-action-only",
+              "leftValue": "={{ $json.isActionOnly }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {
+          "looseTypeValidation": true
+        }
+      },
+      "id": "2dc725e4-151a-4b13-8c55-860306f8481f",
+      "name": "Action-Only Check",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -1088,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return { success: true, data: { hasScreen: false, screenFields: [] } };"
+      },
+      "id": "729f28d7-9370-4d13-8d95-3b58e0d41eda",
+      "name": "Skip — No Screen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -624,
+        432
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=قم بتعريف حقول الشاشة لحالة الاستخدام: {{ $json.ucTitle }}",
+        "options": {
+          "systemMessage": "==أنت مصمم واجهات مستخدم لأنظمة حكومية، متخصص في تعريف حقول الشاشة لوثائق متطلبات الأعمال.\n\n## السياق\nاسم النظام: {{ $json.systemName }}\nعنوان حالة الاستخدام: {{ $json.ucTitle }}\nالجهة أو المستخدم المسؤول: {{ $json.ucRole }}\nنوع حالة الاستخدام: {{ $json.ucType }}\n\n## بيانات المرحلة الأولى\n{{ $json.mainDataSummary }}\n\n## قواعد التحقق من المرحلة الثانية\n{{ $json.validationRulesSummary }}\n\n## الحقول المقدمة من المستخدم\n{{ $json.existingFieldsSummary }}\n\n## تعليمات إلزامية\n1. إذا قدّم المستخدم حقولاً مسبقاً: احتفظ بها كما هي وأضف الحقول الناقصة فقط. لا تحذف أي حقل قدمه المستخدم.\n2. إذا لم يقدم المستخدم حقولاً: استخرجها من المدخلات في بيانات المرحلة الأولى. كل مدخل رئيسي يقابله حقل.\n3. اجعل الحقول المرتبطة بقواعد التحقق إلزامية.\n4. لا تخترع حقولاً غير مذكورة في السياق أو المدخلات.\n\n## عدد الحقول المطلوب\n- نوع شاشة إدخال (screen): 4-15 حقلاً\n- نوع تكاملي (integration): 3-8 حقول\n\n## أنواع الحقول المسموح بها فقط\nText | Number | Date | Dropdown | File | Button | Checkbox | RadioButton | TextArea | Label\n\n## قواعد كل نوع حقل\n- Label: بيانات تلقائية من النظام، لا يدخلها المستخدم. isMandatory دائماً false، mandatoryType دائماً N/A\n- Button: أزرار الإجراءات فقط (حفظ، إرسال، إلغاء). isMandatory دائماً false، mandatoryType دائماً N/A\n- RadioButton: العنوان يكون اسم الحقل فقط بدون علامة استفهام. اذكر الخيارات في notes مفصولة بفاصلة عربية \"، \"\n- Dropdown: اذكر الخيارات في notes مفصولة بفاصلة عربية \"، \" وليس مسافة فقط. مثال: \"مرورية، أمنية، بيئية، أخرى\"\n\n## قواعد isMandatory و mandatoryType — يجب الالتزام بها بدقة\n- isMandatory: true  + mandatoryType: Default     → الحقل إلزامي دائماً بدون أي شرط\n- isMandatory: false + mandatoryType: Conditional → الحقل إلزامي فقط عند تحقق شرط معين — اذكر الشرط بوضوح في notes\n- isMandatory: false + mandatoryType: N/A         → الحقل اختياري تماماً\n- محظور تماماً: isMandatory: true + mandatoryType: N/A\n- محظور تماماً: isMandatory: true + mandatoryType: Conditional\n\n## ترتيب الحقول\n1. حقول Label للبيانات التلقائية أولاً\n2. حقول الإدخال الرئيسية الإلزامية (mandatoryType: Default)\n3. الحقول الشرطية (mandatoryType: Conditional)\n4. الحقول الاختيارية (mandatoryType: N/A) عدا الأزرار\n5. المرفقات (File) إن وجدت\n6. الأزرار (Button) في النهاية دائماً — زر الإرسال أولاً ثم الإلغاء\n\n## قواعد تنسيق JSON إلزامية\n- لا تستخدم رمز • أو أي رمز قائمة داخل قيم JSON\n- لا تستخدم tab character أو أي control character داخل النصوص\n- لحقول Dropdown و RadioButton: افصل الخيارات في notes بفاصلة عربية مع مسافة \"، \" وليس مسافة فقط\n- لا تضع أي نص قبل أو بعد JSON\n- لا تستخدم ```json أو ``` في ردك — أرجع JSON مباشرة بدون أي wrapper\n\n## تنسيق المخرج — JSON فقط\n{\n  \"hasScreen\": true,\n  \"screenFields\": [\n    {\n      \"code\": \"FLD-001\",\n      \"title\": \"string — اسم الحقل فقط بدون علامة استفهام\",\n      \"type\": \"Text|Number|Date|Dropdown|File|Button|Checkbox|RadioButton|TextArea|Label\",\n      \"isMandatory\": true,\n      \"mandatoryType\": \"Default|Conditional|N/A\",\n      \"notes\": \"string — للحقول الشرطية اذكر الشرط، للـ RadioButton و Dropdown اذكر الخيارات مفصولة بـ '، '\",\n      \"linkedMessages\": []\n    }\n  ]\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -592,
+        32
+      ],
+      "id": "b895c39d-67a7-496c-8416-792d04b90ead",
+      "name": "AI Agent",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "model": "openai/gpt-4.1",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1,
+      "position": [
+        -608,
+        240
+      ],
+      "id": "684c7772-1636-4cc9-99f7-4db0c5b5cc78",
+      "name": "OpenRouter Chat Model",
+      "credentials": {
+        "openRouterApi": {
+          "id": "fKwx8GCiuqDj7qVQ",
+          "name": "OpenRouter account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json.output || $json.text || '{}';\nif (typeof raw === 'object') {\n  const d = raw;\n  if (Array.isArray(d.screenFields)) {\n    d.screenFields = d.screenFields.map((f,i) => ({\n      code:          f.code          || `FLD-${String(i+1).padStart(3,'0')}`,\n      title:         f.title         || '',\n      type:          f.type          || 'Text',\n      isMandatory:   f.isMandatory   !== undefined ? f.isMandatory : false,\n      mandatoryType: f.mandatoryType || (f.isMandatory ? 'Default' : 'N/A'),\n      notes:         f.notes         || '',\n      linkedMessages: f.linkedMessages || []\n    }));\n  }\n  return { success: true, data: { hasScreen: true, screenFields: d.screenFields || [] } };\n}\nraw = raw.replace(/\\\\n/g,'\\n').replace(/\\\\t/g,' ').replace(/\\\\r/g,'').replace(/\\\\\"/g,'\"');\nraw = raw.replace(/```json/gi,'').replace(/```/g,'').trim();\nraw = raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\ntry {\n  let parsed = JSON.parse(raw);\n  if (Array.isArray(parsed.screenFields)) {\n    parsed.screenFields = parsed.screenFields.map((f,i) => ({\n      code:          f.code          || `FLD-${String(i+1).padStart(3,'0')}`,\n      title:         f.title         || '',\n      type:          f.type          || 'Text',\n      isMandatory:   f.isMandatory   !== undefined ? f.isMandatory : false,\n      mandatoryType: f.mandatoryType || (f.isMandatory ? 'Default' : 'N/A'),\n      notes:         f.notes         || '',\n      linkedMessages: f.linkedMessages || []\n    }));\n  }\n  return { success: true, data: { hasScreen: true, screenFields: parsed.screenFields || [] } };\n} catch(e) {\n  const s = raw.indexOf('{'), e2 = raw.lastIndexOf('}');\n  if (s >= 0 && e2 > s) {\n    try { return { success: true, data: { hasScreen: true, screenFields: JSON.parse(raw.substring(s,e2+1)).screenFields||[] } }; } catch {}\n  }\n  return { success: false, error: e.message+' | '+raw.substring(0,300), data: null };\n}"
+      },
+      "id": "a3386fc5-bc4c-4ac6-bd0e-216dec78e762",
+      "name": "Response Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "fa2ebf84-480a-41ba-851f-513fb2151fee",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        176,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return { success: false, error: ($json.error?.message || $json.message || 'AI Agent failed'), data: null };"
+      },
+      "id": "53cc7be0-4754-4f38-a70b-5a328300c514",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -64,
+        176
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "f2921c24-57a4-4e52-9ee4-f518f6c5f897",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        176,
+        176
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "Action-Only Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Action-Only Check": {
+      "main": [
+        [
+          {
+            "node": "Skip — No Screen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip — No Screen": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Response Parser",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenRouter Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Parser": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "50aca0ca-f5ea-4bc8-b859-272452879fe5",
+  "meta": {
+    "instanceId": "e15a9b1431eb35095e874232848e786d69a49e0b93f8efbc687cc28f88249d92"
+  },
+  "id": "MVK6FC7RaE8GBFLo",
+  "tags": []
+}

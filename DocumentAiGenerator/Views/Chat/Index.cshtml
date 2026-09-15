@@ -20,7 +20,8 @@
     <title>@ViewData["Title"]</title>
     @await Html.PartialAsync("_Head")
 </head>
-<body>
+<body class="has-app-header">
+    @await Html.PartialAsync("~/Views/Shared/_Header.cshtml")
     <!-- Mobile sidebar backdrop -->
     <div class="sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
 

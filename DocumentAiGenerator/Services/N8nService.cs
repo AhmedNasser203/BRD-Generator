@@ -34,75 +34,6 @@ public class N8nService
             _httpClient.Timeout = TimeSpan.FromMinutes(_settings.TimeoutMinutes);
         }
     }
-    //[TODO]
-    /*
-    public async Task<N8nResponse> ProcessSectionAsync(string sessionId, Field field, object fieldValue, Dictionary<string, object> collectedData)
-    {
-        try
-        {
-            var request = new N8nDocumentFieldRequest
-            {
-                SessionId = sessionId,
-                FieldCode = field.FieldCode,
-                FieldName = field.DisplayName,
-                FieldType = field.FieldType.ToString(),
-                FieldValue = fieldValue,
-                FieldPrompt = field.Prompt,
-                FieldHelpText = field.HelpText,
-                
-                ProcessingType = GetFieldProcessingType(field),
-                RequestTime = DateTime.UtcNow
-            };
-            var jsonContent = JsonSerializer.Serialize(request, new JsonSerializerOptions
-            {
-                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-                WriteIndented = false
-            });
-
-            var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
-
-            _logger.LogInformation("Processing document field {FieldCode} for session {SessionId} with N8N",
-                field.FieldCode, sessionId);
-
-            var endpoint = _settings.DocumentFieldProcessorEndpoint ?? "webhook/document-field-processor";
-            var response = await ExecuteWithRetryAsync(() => _httpClient.PostAsync(endpoint, content));
-
-            if (response.IsSuccessStatusCode)
-            {
-                var responseContent = await response.Content.ReadAsStringAsync();
-                _logger.LogInformation("Document field {FieldCode} processed successfully by N8N", field.FieldCode);
-
-                return ParseN8nResponse(responseContent);
-            }
-            else
-            {
-                var errorContent = await response.Content.ReadAsStringAsync();
-                _logger.LogError("N8N field processing failed: {StatusCode} - {Error}",
-                    response.StatusCode, errorContent);
-
-                return new N8nResponse
-                {
-                    Success = false,
-                    Error = $"Field processing failed: {response.StatusCode} - {errorContent}",
-                    Output = fieldValue?.ToString() ?? string.Empty
-                };
-            }
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error processing field {FieldCode} with N8N for session {SessionId}",
-                field.FieldCode, sessionId);
-
-            return new N8nResponse
-            {
-                Success = false,
-                Error = ex.Message,
-                Output = fieldValue?.ToString() ?? string.Empty
-            };
-        }
-    }
-    */
-    
     public async Task<N8nResponse> ProcessDocumentFieldAsync(GeneratedDocumentFieldDto generatedFieldDto)
     {
         var result = await ProcessDocumentFieldWithContextAsync(generatedFieldDto, null, null, null);
@@ -195,36 +126,12 @@ public class N8nService
     {
         try
         {
-            var doc = JsonDocument.Parse(responseContent);
-            var root = doc.RootElement;
+            using var doc = JsonDocument.Parse(responseContent);
+            var root = UnwrapEnvelope(doc.RootElement);
 
-            string enhancedValue = field.FieldValue ?? string.Empty;
-            if (root.TryGetProperty("output", out var outputProp) && outputProp.ValueKind != JsonValueKind.Null)
-                enhancedValue = outputProp.GetString() ?? enhancedValue;
-
-            var contradictions = new List<ContradictionDto>();
-            if (root.TryGetProperty("contradictions", out var contraProp) && contraProp.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in contraProp.EnumerateArray())
-                {
-                    contradictions.Add(new ContradictionDto
-                    {
-                        ConflictingField = item.TryGetProperty("conflictingField", out var cf) ? cf.GetString() ?? "" : "",
-                        Description = item.TryGetProperty("description", out var desc) ? desc.GetString() ?? "" : "",
-                        Severity = item.TryGetProperty("severity", out var sev) ? sev.GetString() ?? "medium" : "medium"
-                    });
-                }
-            }
-
-            var suggestions = new List<string>();
-            if (root.TryGetProperty("suggestions", out var suggProp) && suggProp.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in suggProp.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.String)
-                        suggestions.Add(item.GetString() ?? "");
-                }
-            }
+            var enhancedValue = ResolveEnhancedValue(root, field.FieldValue ?? string.Empty);
+            var contradictions = ReadContradictions(root);
+            var suggestions = ReadSuggestions(root);
 
             return new N8nFieldProcessingResult
             {
@@ -236,17 +143,197 @@ public class N8nService
                 Suggestions = suggestions
             };
         }
-        catch (JsonException)
+        catch (JsonException jex)
         {
-            // Fallback: treat the whole response as plain text output
+            _logger.LogWarning(jex, "n8n response for field {FieldId} was not JSON — using raw text", field.FieldId);
             return new N8nFieldProcessingResult
             {
                 Success = true,
                 FieldCode = field.FieldId.ToString(),
                 OriginalValue = field.FieldValue ?? string.Empty,
-                EnhancedValue = responseContent.Trim('"')
+                EnhancedValue = responseContent.Trim().Trim('"')
             };
         }
+    }
+
+    // Drill through common n8n envelopes to reach the payload that carries enhancedValue / output.
+    // Handles: [{...}] → first element; {data:{...}} → inner; {output: "{...}"} → parsed inner.
+    private static JsonElement UnwrapEnvelope(JsonElement el)
+    {
+        for (var depth = 0; depth < 4; depth++)
+        {
+            if (el.ValueKind == JsonValueKind.Array && el.GetArrayLength() > 0)
+            {
+                el = el[0];
+                continue;
+            }
+            if (el.ValueKind != JsonValueKind.Object) break;
+
+            if (HasEnhancedKeys(el)) return el;
+
+            if (el.TryGetProperty("data", out var data) && data.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+            {
+                el = data;
+                continue;
+            }
+            if (el.TryGetProperty("output", out var outp))
+            {
+                if (outp.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                {
+                    el = outp;
+                    continue;
+                }
+                if (outp.ValueKind == JsonValueKind.String)
+                {
+                    var s = outp.GetString();
+                    if (!string.IsNullOrEmpty(s) && LooksLikeJson(s))
+                    {
+                        try
+                        {
+                            using var inner = JsonDocument.Parse(s);
+                            el = inner.RootElement.Clone();
+                            continue;
+                        }
+                        catch { }
+                    }
+                }
+            }
+            break;
+        }
+        return el;
+    }
+
+    private static bool HasEnhancedKeys(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Object &&
+        (el.TryGetProperty("enhancedValue", out _) ||
+         el.TryGetProperty("contradictions", out _) ||
+         el.TryGetProperty("suggestions", out _));
+
+    private static bool LooksLikeJson(string s)
+    {
+        var t = s.TrimStart();
+        return t.StartsWith('{') || t.StartsWith('[');
+    }
+
+    private static string ResolveEnhancedValue(JsonElement root, string fallback)
+    {
+        if (root.ValueKind == JsonValueKind.String)
+            return UnwrapStringIfJsonWrapper(root.GetString() ?? fallback, fallback);
+        if (root.ValueKind != JsonValueKind.Object) return fallback;
+
+        if (root.TryGetProperty("enhancedValue", out var ev))
+        {
+            switch (ev.ValueKind)
+            {
+                case JsonValueKind.String:
+                    var s = ev.GetString();
+                    if (!string.IsNullOrWhiteSpace(s)) return UnwrapStringIfJsonWrapper(s!, fallback);
+                    break;
+                case JsonValueKind.Array:
+                case JsonValueKind.Object:
+                    return ev.GetRawText();
+            }
+        }
+
+        if (root.TryGetProperty("output", out var op))
+        {
+            switch (op.ValueKind)
+            {
+                case JsonValueKind.String:
+                    var s = op.GetString();
+                    if (!string.IsNullOrWhiteSpace(s)) return UnwrapStringIfJsonWrapper(s!, fallback);
+                    break;
+                case JsonValueKind.Array:
+                case JsonValueKind.Object:
+                    return op.GetRawText();
+            }
+        }
+
+        return fallback;
+    }
+
+    // Some n8n workflows stringify the whole enriched object into `output`. If so,
+    // parse it and extract enhancedValue — never persist the wrapper verbatim.
+    // When JSON parsing fails (malformed escapes from the LLM), we regex-extract
+    // the inner string so the wrapper still gets stripped before persistence.
+    private static string UnwrapStringIfJsonWrapper(string s, string fallback)
+    {
+        if (!LooksLikeJson(s)) return s;
+        try
+        {
+            using var doc = JsonDocument.Parse(s);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("enhancedValue", out var inner))
+            {
+                return inner.ValueKind switch
+                {
+                    JsonValueKind.String => inner.GetString() ?? s,
+                    JsonValueKind.Array or JsonValueKind.Object => inner.GetRawText(),
+                    _ => s
+                };
+            }
+        }
+        catch
+        {
+            var fromRegex = ExtractEnhancedValueByRegex(s);
+            if (fromRegex != null) return fromRegex;
+        }
+        return s;
+    }
+
+    // Regex fallback used when the LLM emits malformed JSON. Pulls the enhancedValue
+    // (or output) string out of a wrapper without requiring a clean JSON parse.
+    private static string? ExtractEnhancedValueByRegex(string raw)
+    {
+        foreach (var key in new[] { "enhancedValue", "output" })
+        {
+            var pattern = "\"" + key + "\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"";
+            var m = System.Text.RegularExpressions.Regex.Match(raw, pattern,
+                System.Text.RegularExpressions.RegexOptions.Singleline);
+            if (m.Success)
+            {
+                return m.Groups[1].Value
+                    .Replace("\\n", "\n").Replace("\\r", "\r").Replace("\\t", "\t")
+                    .Replace("\\\"", "\"").Replace("\\\\", "\\");
+            }
+        }
+        return null;
+    }
+
+    private static List<ContradictionDto> ReadContradictions(JsonElement root)
+    {
+        var list = new List<ContradictionDto>();
+        if (root.ValueKind != JsonValueKind.Object) return list;
+        if (!root.TryGetProperty("contradictions", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object) continue;
+            var c = new ContradictionDto
+            {
+                ConflictingField = item.TryGetProperty("conflictingField", out var cf) ? cf.GetString() ?? "" : "",
+                Description = item.TryGetProperty("description", out var desc) ? desc.GetString() ?? "" : "",
+                Severity = item.TryGetProperty("severity", out var sev) ? sev.GetString() ?? "medium" : "medium"
+            };
+            // Skip empty entries — some AI responses include placeholder contradictions
+            // with blank fields, which would render as empty bullets in the UI.
+            if (string.IsNullOrWhiteSpace(c.ConflictingField) && string.IsNullOrWhiteSpace(c.Description))
+                continue;
+            list.Add(c);
+        }
+        return list;
+    }
+
+    private static List<string> ReadSuggestions(JsonElement root)
+    {
+        var list = new List<string>();
+        if (root.ValueKind != JsonValueKind.Object) return list;
+        if (!root.TryGetProperty("suggestions", out var arr) || arr.ValueKind != JsonValueKind.Array) return list;
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String)
+                list.Add(item.GetString() ?? "");
+        }
+        return list;
     }
 
     /// <summary>
@@ -701,32 +788,35 @@ public class N8nService
         }
     }
 
-    // ── Describe & Generate: Brief → Full BRD ──────────────────────────────
+    // ── Activity Generation ──────────────────────────────
 
     /// <summary>
-    /// Send a BA's brief description + template structure to AI for full BRD generation.
-    /// Returns JSON with all field values populated.
+    /// Generate complete activity from title + role using n8n webhook
     /// </summary>
-    public async Task<N8nResponse> GenerateFromBriefAsync(
-        string brief,
-        TemplateStructurePayload templateStructure,
-        string? systemPrompt = null,
-        string? briefPrompt = null)
+    public async Task<N8nActivityGenerationResponse> GenerateActivityAsync(ActivityGenerationRequest request)
     {
         try
         {
-            var instructions = BuildBriefInstructions(templateStructure);
-            if (!string.IsNullOrWhiteSpace(briefPrompt))
-                instructions = briefPrompt + "\n\n" + instructions;
-
             var payload = new
             {
-                action = "generate_from_brief",
-                brief = brief,
-                templateStructure = templateStructure,
-                instructions = instructions,
-                systemPrompt = systemPrompt ?? string.Empty,
-                modelHint = "heavy" // Brief→document always uses the most capable model
+                processTitle = request.ProcessTitle,
+                processDescription = request.ProcessDescription,
+                activityTitle = request.ActivityTitle,
+                activityRole = request.ActivityRole,
+                previousActivities = request.PreviousActivities.Select(a => new
+                {
+                    code = a.Code,
+                    title = a.Title,
+                    role = a.Role
+                }).ToList(),
+                projectName = request.ProjectName,
+                documentContext = new
+                {
+                    businessNeed = request.DocumentContext.BusinessNeed,
+                    objectives = request.DocumentContext.Objectives,
+                    roles = request.DocumentContext.Roles
+                },
+                systemPrompt = BuildActivityGenerationPrompt(request)
             };
 
             var jsonContent = JsonSerializer.Serialize(payload, new JsonSerializerOptions
@@ -737,264 +827,481 @@ public class N8nService
 
             var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
 
-            _logger.LogInformation("Sending brief ({BriefLength} chars) to n8n for full BRD generation with {SectionCount} sections",
-                brief.Length, templateStructure.Sections.Count);
+            _logger.LogInformation("Generating activity for process '{ProcessTitle}', activity '{ActivityTitle}'",
+                request.ProcessTitle, request.ActivityTitle);
 
-            var endpoint = _settings.BriefGeneratorEndpoint ?? "webhook/brief-to-document";
+            var endpoint = "webhook/process-activity-generator";
             var response = await ExecuteWithRetryAsync(() => _httpClient.PostAsync(endpoint, content));
 
             if (response.IsSuccessStatusCode)
             {
                 var responseContent = await response.Content.ReadAsStringAsync();
+                var doc = JsonDocument.Parse(responseContent);
+                var root = doc.RootElement;
 
-                // Handle empty response (n8n AI agent failure)
-                if (string.IsNullOrWhiteSpace(responseContent))
+                var result = new N8nActivityGenerationResponse
                 {
-                    _logger.LogWarning("Brief-to-document returned empty response — AI agent may have failed");
-                    return new N8nResponse
-                    {
-                        Success = false,
-                        Error = "AI returned empty response. Check n8n execution logs and OpenRouter credits.",
-                        Output = ""
-                    };
+                    Success = root.TryGetProperty("success", out var s) && s.GetBoolean(),
+                    Error = root.TryGetProperty("error", out var e) ? e.GetString() : null
+                };
+
+                if (root.TryGetProperty("data", out var data))
+                {
+                    result.Data = data;
                 }
 
-                // Parse the structured response from updated workflow
-                try
-                {
-                    var doc = JsonDocument.Parse(responseContent);
-                    var root = doc.RootElement;
-
-                    // Check if workflow returned an error
-                    if (root.TryGetProperty("success", out var successProp) && !successProp.GetBoolean())
-                    {
-                        var error = root.TryGetProperty("error", out var errProp) ? errProp.GetString() : "Unknown error";
-                        _logger.LogWarning("Brief generation returned error: {Error}", error);
-                        return new N8nResponse { Success = false, Error = error ?? "AI generation failed", Output = "" };
-                    }
-
-                    // Extract output field if present, otherwise use whole response
-                    string output;
-                    if (root.TryGetProperty("output", out var outputProp) && outputProp.ValueKind == JsonValueKind.String)
-                        output = outputProp.GetString() ?? responseContent;
-                    else
-                        output = responseContent;
-
-                    _logger.LogInformation("Brief-to-document generation completed ({OutputLength} chars). Preview: {Preview}",
-                        output.Length, output.Length > 300 ? output[..300] : output);
-                    return new N8nResponse { Success = true, Output = output };
-                }
-                catch (JsonException)
-                {
-                    // Response is not JSON — could be raw AI output, use as-is
-                    _logger.LogInformation("Brief-to-document generation completed (raw text, {Length} chars)", responseContent.Length);
-                    return new N8nResponse { Success = true, Output = responseContent };
-                }
+                return result;
             }
-
-            var errorContent = await response.Content.ReadAsStringAsync();
-            _logger.LogError("Brief generation failed: {StatusCode} - {Error}", response.StatusCode, errorContent);
-            return new N8nResponse
+            else
             {
-                Success = false,
-                Error = $"Brief generation failed: {response.StatusCode} - {errorContent}",
-                Output = ""
-            };
+                var errorContent = await response.Content.ReadAsStringAsync();
+                _logger.LogError("Activity generation failed: {StatusCode} - {Error}", response.StatusCode, errorContent);
+                return new N8nActivityGenerationResponse
+                {
+                    Success = false,
+                    Error = $"Generation failed: {response.StatusCode}"
+                };
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error in GenerateFromBriefAsync");
-            return new N8nResponse { Success = false, Error = ex.Message, Output = "" };
+            _logger.LogError(ex, "Error generating activity");
+            return new N8nActivityGenerationResponse
+            {
+                Success = false,
+                Error = ex.Message
+            };
         }
     }
 
     /// <summary>
-    /// Build a comprehensive master prompt for BRD generation from a brief.
-    /// This is the core system prompt that drives the quality of AI-generated documents.
-    /// The prompt combines a fixed, well-crafted instruction set with dynamic template structure.
+    /// Generate Mermaid flow diagram from process description
     /// </summary>
-    private static string BuildBriefInstructions(TemplateStructurePayload template)
+    public async Task<N8nFlowDiagramResponse> GenerateFlowDiagramAsync(FlowDiagramRequest request)
+    {
+        try
+        {
+            var payload = new
+            {
+                processTitle = request.ProcessTitle,
+                processDescription = request.ProcessDescription,
+                activities = request.Activities.Select(a => new
+                {
+                    code = a.Code,
+                    title = a.Title,
+                    role = a.Role
+                }).ToList(),
+                systemPrompt = $@"أنت محلل أعمال متخصص في رسم مخططات سير العمل.
+
+## المهمة
+أنشئ مخطط Mermaid flowchart لإجراء العمل ""{request.ProcessTitle}"".
+
+## المتطلبات
+- استخدم صيغة Mermaid flowchart TD (من الأعلى للأسفل)
+- اجعل كل نشاط عقدة في المخطط
+- أضف نقاط القرار (diamond shapes) عند الحاجة
+- أضف بداية ونهاية واضحتين
+- استخدم العربية للنصوص داخل العقد
+- اجعل المخطط بسيطاً وقابلاً للقراءة
+
+## التنسيق
+أرجع JSON: {{""success"": true, ""data"": {{""mermaidCode"": ""flowchart TD\n..."", ""isValid"": true}}}}"
+            };
+
+            var jsonContent = JsonSerializer.Serialize(payload, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = false
+            });
+
+            var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+
+            _logger.LogInformation("Generating flow diagram for process '{ProcessTitle}'", request.ProcessTitle);
+
+            var endpoint = _settings.FlowDiagramEndpoint ?? "webhook/flow-diagram-generator";
+            var response = await ExecuteWithRetryAsync(() => _httpClient.PostAsync(endpoint, content));
+
+            if (response.IsSuccessStatusCode)
+            {
+                var responseContent = await response.Content.ReadAsStringAsync();
+                return new N8nFlowDiagramResponse
+                {
+                    Success = true,
+                    Data = new FlowDiagramData
+                    {
+                        MermaidCode = responseContent.Trim('"'),
+                        IsValid = true
+                    }
+                };
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                _logger.LogError("Flow diagram generation failed: {StatusCode} - {Error}", response.StatusCode, errorContent);
+                return new N8nFlowDiagramResponse
+                {
+                    Success = false,
+                    Error = $"Generation failed: {response.StatusCode}"
+                };
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error generating flow diagram");
+            return new N8nFlowDiagramResponse
+            {
+                Success = false,
+                Error = ex.Message
+            };
+        }
+    }
+
+    /// <summary>
+    /// Build comprehensive system prompt for activity generation
+    /// </summary>
+    private static string BuildActivityGenerationPrompt(ActivityGenerationRequest request)
     {
         var sb = new StringBuilder();
-
-        // ── 1. Role & Mission ──────────────────────────────────────────────
-        sb.AppendLine("# الدور والمهمة");
-        sb.AppendLine("أنت محلل أعمال أول (Senior Business Analyst) متخصص في إعداد وثائق متطلبات الأعمال (BRS/BRD) للأنظمة الحكومية والمؤسسية في المملكة العربية السعودية.");
-        sb.AppendLine("مهمتك: تحويل الوصف المختصر المقدم إلى وثيقة متطلبات أعمال شاملة ومفصلة وعالية الجودة.");
-        sb.AppendLine("يجب أن تكون الوثيقة الناتجة بمستوى احترافي يعادل ما يُعده محلل أعمال ذو خبرة 10+ سنوات.");
+        sb.AppendLine("أنت محلل أعمال أول متخصص في كتابة وثائق متطلبات الأعمال (BRS) للجهات الحكومية السعودية.");
+        sb.AppendLine();
+        sb.AppendLine("## المهمة");
+        sb.AppendLine($"أنشئ تفاصيل كاملة لنشاط العمل \"{request.ActivityTitle}\" ضمن إجراء \"{request.ProcessTitle}\".");
+        sb.AppendLine($"الدور المسؤول: {request.ActivityRole}");
+        sb.AppendLine();
+        sb.AppendLine("## المخرجات المطلوبة (JSON)");
+        sb.AppendLine("أرجع كائن JSON واحد يحتوي على:");
+        sb.AppendLine("1. **description**: وصف تفصيلي للنشاط (3-5 جمل)");
+        sb.AppendLine("2. **inputs**: المدخلات المطلوبة");
+        sb.AppendLine("3. **outputs**: المخرجات المتوقعة");
+        sb.AppendLine("4. **integrationPoints**: نقاط التكامل مع أنظمة أخرى");
+        sb.AppendLine("5. **reportingRequirements**: متطلبات التقارير");
+        sb.AppendLine("6. **notes**: ملاحظات إضافية");
+        sb.AppendLine("7. **businessRules**: مصفوفة من 5-15 قاعدة عمل، كل قاعدة: {code: \"BR-001\", text: \"نص القاعدة\"}");
+        sb.AppendLine("8. **screenFields**: مصفوفة من 4-15 حقل شاشة، كل حقل: {code: \"FLD-001\", title: \"عنوان الحقل\", type: \"Text|Number|Date|Dropdown|File|Checkbox\", isMandatory: true/false, notes: \"ملاحظات\"}");
+        sb.AppendLine("9. **systemMessages**: مصفوفة من 3-8 رسائل نظام، كل رسالة: {code: \"MSG-001\", text: \"نص الرسالة\", type: \"Success|Error|Warning|Info\", channel: \"Screen|Email|SMS\"}");
+        sb.AppendLine();
+        sb.AppendLine("## معايير الجودة");
+        sb.AppendLine("- اكتب بالعربية الفصحى المهنية");
+        sb.AppendLine("- قواعد العمل يجب أن تكون محددة وقابلة للتنفيذ");
+        sb.AppendLine("- حقول الشاشة تعكس الحقول الحقيقية للنماذج الحكومية");
+        sb.AppendLine("- رسائل النظام تغطي: نجاح العملية، أخطاء التحقق، تحذيرات، رسائل إعلامية");
+        sb.AppendLine("- ترقيم متسلسل صحيح: BR-001, BR-002..., FLD-001, FLD-002..., MSG-001, MSG-002...");
         sb.AppendLine();
 
-        // ── 2. Quality Standards ───────────────────────────────────────────
-        sb.AppendLine("# معايير الجودة المطلوبة");
-        sb.AppendLine("اتبع هذه المعايير بدقة في كل حقل تنتجه:");
-        sb.AppendLine();
-        sb.AppendLine("## الشمولية");
-        sb.AppendLine("- غطِّ جميع السيناريوهات: المسار الأساسي (Happy Path)، المسارات البديلة، وحالات الخطأ");
-        sb.AppendLine("- لا تترك أي حقل فارغاً — إذا لم يذكر الوصف تفاصيل كافية، استنتج المتطلبات المنطقية بناءً على خبرتك");
-        sb.AppendLine("- أنشئ على الأقل 3-5 إجراءات عمل (Business Procedures) لكل نظام، مع 5-15 نشاط لكل إجراء");
-        sb.AppendLine();
-        sb.AppendLine("## الدقة والتفصيل");
-        sb.AppendLine("- كل قاعدة عمل يجب أن تكون محددة وقابلة للاختبار (مثال: 'يجب ألا يتجاوز الاسم 100 حرف' وليس 'الاسم مطلوب')");
-        sb.AppendLine("- كل رسالة نظام يجب أن تحدد: رمز الرسالة، النص، النوع (خطأ/تحذير/نجاح/معلومات)، وشرط الظهور");
-        sb.AppendLine("- حقول الإدخال يجب أن تحدد: النوع، الطول، القيود، القيمة الافتراضية، وما إذا كان إجبارياً");
-        sb.AppendLine("- سير العمل (Workflow) يجب أن يكون مخطط Mermaid كامل يغطي جميع المسارات والقرارات");
-        sb.AppendLine();
-        sb.AppendLine("## الاتساق");
-        sb.AppendLine("- استخدم ترميزاً موحداً: ACT-XXX للأنشطة، BR-XXX للقواعد، FLD-XXX للحقول، MSG-XXX للرسائل");
-        sb.AppendLine("- تأكد من أن كل نشاط مذكور في سير العمل موجود في قائمة الأنشطة والعكس");
-        sb.AppendLine("- تأكد من أن كل قاعدة عمل مرتبطة بنشاط أو حقل محدد");
-        sb.AppendLine();
-
-        // ── 3. Output Format ───────────────────────────────────────────────
-        sb.AppendLine("# تنسيق الإخراج");
-        sb.AppendLine("## القواعد الصارمة للتنسيق");
-        sb.AppendLine("1. الرد يجب أن يكون JSON صالح فقط — لا تضع أي نص قبل أو بعد JSON");
-        sb.AppendLine("2. ابدأ مباشرة بـ { — لا تستخدم ```json أو ``` أو أي غلاف");
-        sb.AppendLine("3. جميع المحتوى النصي يجب أن يكون باللغة العربية الفصحى");
-        sb.AppendLine("4. لا تستخدم أي HTML أو Markdown داخل القيم النصية");
-        sb.AppendLine();
-        sb.AppendLine("## هيكل JSON المطلوب");
-        sb.AppendLine("```");
-        sb.AppendLine("{");
-        sb.AppendLine("  \"sections\": {");
-        sb.AppendLine("    \"SECTION_CODE\": {");
-        sb.AppendLine("      \"FIELD_CODE\": \"قيمة نصية أو JSON حسب نوع الحقل\"");
-        sb.AppendLine("    }");
-        sb.AppendLine("  }");
-        sb.AppendLine("}");
-        sb.AppendLine("```");
-        sb.AppendLine();
-
-        // ── 4. Field Type Rules ────────────────────────────────────────────
-        sb.AppendLine("# قواعد أنواع الحقول");
-        sb.AppendLine();
-        sb.AppendLine("## Text (نص)");
-        sb.AppendLine("أرجع نصاً عربياً مفصلاً. للحقول الوصفية، اكتب فقرة كاملة (50-200 كلمة). للحقول القصيرة (مثل اسم المشروع)، اكتب عبارة موجزة.");
-        sb.AppendLine();
-        sb.AppendLine("## List (قائمة)");
-        sb.AppendLine("أرجع مصفوفة JSON من النصوص. مثال:");
-        sb.AppendLine("[\"العنصر الأول مع شرح كافٍ\", \"العنصر الثاني مع شرح كافٍ\", \"العنصر الثالث مع شرح كافٍ\"]");
-        sb.AppendLine("أنشئ 5-10 عناصر على الأقل لكل قائمة.");
-        sb.AppendLine();
-        sb.AppendLine("## StructuredList (قائمة منظمة / جدول)");
-        sb.AppendLine("أرجع مصفوفة JSON من الكائنات. مفاتيح كل كائن = أسماء الأعمدة المحددة للحقل (انظر قسم 'هيكل القالب').");
-        sb.AppendLine("⚠️ لا تستخدم أي أسماء أعمدة إلا الأسماء المحددة بالضبط لكل حقل.");
-        sb.AppendLine("أنشئ 5-15 صفاً على الأقل لكل جدول منظم.");
-        sb.AppendLine();
-        sb.AppendLine("## MessageStructure (هيكل الرسائل)");
-        sb.AppendLine("أرجع مصفوفة JSON من كائنات الرسائل باستخدام أسماء الأعمدة المحددة للحقل بالضبط.");
-        sb.AppendLine("أنشئ 8-15 رسالة على الأقل تغطي النجاح والخطأ والتحذير والمعلومات.");
-        sb.AppendLine();
-        sb.AppendLine("## TermsStructure (هيكل المصطلحات)");
-        sb.AppendLine("أرجع مصفوفة JSON من كائنات المصطلحات باستخدام الأعمدة المحددة.");
-        sb.AppendLine();
-        sb.AppendLine("## DynamicFields (إجراءات العمل — CRITICAL)");
-        sb.AppendLine("⚠️ هذا النوع هو الأهم. القيمة يجب أن تكون مصفوفة JSON من 3-5 إجراءات عمل.");
-        sb.AppendLine("مفاتيح كل كائن = FieldCode للحقول الفرعية (procedure_name, procedure_desc, ...).");
-        sb.AppendLine("لا تكتب نصاً أو قائمة markdown — فقط JSON array.");
-        sb.AppendLine();
-
-        // Build a concrete schema example from the actual DynamicFields in the template
-        var dynFieldExample = template.Sections
-            .SelectMany(s => s.Fields)
-            .FirstOrDefault(f => f.IncludeDynamicFields && f.DynamicFields.Count > 0);
-        if (dynFieldExample != null)
+        if (!string.IsNullOrEmpty(request.DocumentContext.BusinessNeed))
         {
-            sb.AppendLine($"### مثال JSON لحقل `{dynFieldExample.Code}`:");
-            sb.AppendLine("[");
-            sb.AppendLine("  {");
-            foreach (var df in dynFieldExample.DynamicFields)
-            {
-                string exampleValue = df.Type switch
-                {
-                    "List" => "[\"عنصر 1\", \"عنصر 2\"]",
-                    "StructuredList" when df.Columns.Count > 0 =>
-                        "[{" + string.Join(", ", df.Columns.Take(3).Select(c => $"\"{c}\": \"...\"")) + "}]",
-                    "MessageStructure" when df.Columns.Count > 0 =>
-                        "[{" + string.Join(", ", df.Columns.Take(4).Select(c => $"\"{c}\": \"...\"")) + "}]",
-                    _ => "\"نص تفصيلي هنا\""
-                };
-                sb.AppendLine($"    \"{df.Code}\": {exampleValue},");
-            }
-            sb.AppendLine("  },");
-            sb.AppendLine("  { ... }");
-            sb.AppendLine("]");
-            sb.AppendLine();
+            sb.AppendLine("## سياق الوثيقة");
+            sb.AppendLine($"**حاجة العمل**: {request.DocumentContext.BusinessNeed}");
+        }
+        if (request.DocumentContext.Objectives.Any())
+        {
+            sb.AppendLine($"**الأهداف**: {string.Join("، ", request.DocumentContext.Objectives)}");
+        }
+        if (request.DocumentContext.Roles.Any())
+        {
+            sb.AppendLine($"**الأدوار**: {string.Join("، ", request.DocumentContext.Roles)}");
         }
 
-        sb.AppendLine("قواعد مخطط Mermaid (WORKFLOW_DIAGRAM):");
-        sb.AppendLine("flowchart TD");
-        sb.AppendLine("    ACT001[تقديم الطلب] --> ACT002{التحقق من البيانات}");
-        sb.AppendLine("    ACT002 -->|صحيحة| ACT003[معالجة الطلب]");
-        sb.AppendLine("    ACT002 -->|خاطئة| ACT004[إرجاع للمستخدم]");
-        sb.AppendLine("    ACT003 --> ACT005[إرسال الإشعار]");
-        sb.AppendLine("    ACT004 --> ACT001");
-        sb.AppendLine();
-
-        // ── 5. Domain Knowledge ────────────────────────────────────────────
-        sb.AppendLine("# المعرفة المجالية");
-        sb.AppendLine("عند الاستنتاج، استخدم معرفتك بـ:");
-        sb.AppendLine("- أنظمة الحكومة الإلكترونية في المملكة العربية السعودية");
-        sb.AppendLine("- معايير التحول الرقمي (يسّر، SDAIA)");
-        sb.AppendLine("- أنظمة الهوية الرقمية (النفاذ الوطني الموحد، أبشر)");
-        sb.AppendLine("- أنظمة الدفع الإلكتروني (سداد، مدى)");
-        sb.AppendLine("- معايير أمن المعلومات والخصوصية (نظام حماية البيانات الشخصية)");
-        sb.AppendLine("- أفضل ممارسات تحليل الأعمال (BABOK, IIBA)");
-        sb.AppendLine();
-
-        // ── 6. Dynamic Template Structure ──────────────────────────────────
-        sb.AppendLine("# هيكل القالب المطلوب ملؤه");
-        sb.AppendLine("فيما يلي الأقسام والحقول المطلوبة. يجب ملء كل حقل بمحتوى غني وشامل:");
-        sb.AppendLine();
-
-        foreach (var section in template.Sections)
+        if (request.PreviousActivities.Any())
         {
-            sb.AppendLine($"## قسم: {section.Name} (الرمز: {section.Code})");
-            foreach (var field in section.Fields)
-            {
-                sb.Append($"  - **{field.Name}** (`{field.Code}`): نوع=`{field.Type}`");
-                if (field.IsRequired) sb.Append(" ✱إجباري");
-                if (field.Columns.Count > 0)
-                    sb.Append($" | أعمدة: [{string.Join(", ", field.Columns)}]");
-                sb.AppendLine();
-
-                if (!string.IsNullOrWhiteSpace(field.Prompt))
-                    sb.AppendLine($"    📋 تعليمات الخبير: {field.Prompt}");
-                if (!string.IsNullOrWhiteSpace(field.HelpText))
-                    sb.AppendLine($"    💡 مساعدة: {field.HelpText}");
-
-                if (field.IncludeDynamicFields && field.DynamicFields.Count > 0)
-                {
-                    sb.AppendLine($"    ⚠️ REQUIRED FORMAT: مصفوفة JSON من 3-5 إجراءات. القيمة يجب أن تبدأ بـ [{{");
-                    sb.AppendLine($"    مفاتيح كل كائن (استخدم FieldCode بالضبط):");
-                    foreach (var df in field.DynamicFields)
-                    {
-                        sb.Append($"      - \"{df.Code}\"");
-                        if (df.Columns.Count > 0)
-                            sb.Append($"  ← أعمدة JSON: [{string.Join(", ", df.Columns)}]");
-                        if (!string.IsNullOrWhiteSpace(df.Prompt))
-                        {
-                            // Truncate long prompts to avoid bloating the brief prompt too much
-                            var prompt = df.Prompt.Length > 150 ? df.Prompt[..150] + "..." : df.Prompt;
-                            sb.AppendLine();
-                            sb.Append($"          📋 {prompt}");
-                        }
-                        sb.AppendLine();
-                    }
-                }
-            }
             sb.AppendLine();
+            sb.AppendLine("## الأنشطة السابقة في هذا الإجراء");
+            foreach (var prev in request.PreviousActivities)
+            {
+                sb.AppendLine($"- {prev.Code}: {prev.Title} (الدور: {prev.Role})");
+            }
         }
 
-        // ── 7. Final Reminder ──────────────────────────────────────────────
-        sb.AppendLine("# تذكير نهائي مهم");
-        sb.AppendLine("- الجودة أهم من السرعة: أنشئ محتوى غنياً ومفصلاً لكل حقل");
-        sb.AppendLine("- لا تكرر نفس المحتوى في حقول مختلفة");
-        sb.AppendLine("- تأكد من الاتساق بين الأنشطة والقواعد والرسائل ومخططات سير العمل");
-        sb.AppendLine("- أرجع JSON صالح فقط — هذا شرط تقني إلزامي وليس اختيارياً");
+        sb.AppendLine();
+        sb.AppendLine("## تنبيه");
+        sb.AppendLine("أرجع JSON صالح فقط بدون أي نص خارج البنية. تأكد أن success=true و data يحتوي على الحقول المطلوبة.");
 
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Run quality audit via n8n webhook
+    /// </summary>
+    public async Task<AuditResult?> QualityAuditAsync(
+        string sessionId,
+        List<GeneratedDocumentFieldDto> fields,
+        List<ProcessDto> processes,
+        string projectName,
+        string documentType)
+    {
+        try
+        {
+            // Build audit payload
+            // Note: ProcessDto only contains summary data, so we send basic process info
+            // Full activity details would require additional DB calls per process
+            var payload = new
+            {
+                sessionId,
+                projectName,
+                documentType,
+                fields = fields.Select(f => new
+                {
+                    fieldCode = f.FieldCode,
+                    displayName = f.DisplayName,
+                    value = f.AiEnhancedValue ?? f.FieldValue,
+                    sectionName = f.SectionName
+                }).ToList(),
+                processes = processes.Select(p => new
+                {
+                    title = p.Title,
+                    description = p.Description,
+                    sortOrder = p.SortOrder,
+                    activitiesCount = p.ActivitiesCount
+                }).ToList()
+            };
+
+            var jsonContent = JsonSerializer.Serialize(payload, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = false
+            });
+
+            var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+
+            _logger.LogInformation("Running quality audit for session {SessionId}", sessionId);
+
+            var endpoint = _settings.QualityAuditEndpoint ?? "webhook/document-quality-audit";
+            var response = await ExecuteWithRetryAsync(() => _httpClient.PostAsync(endpoint, content));
+
+            if (response.IsSuccessStatusCode)
+            {
+                var responseContent = await response.Content.ReadAsStringAsync();
+                _logger.LogInformation("Quality audit completed for session {SessionId}", sessionId);
+
+                return ParseAuditResponse(responseContent);
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                _logger.LogWarning("Quality audit endpoint returned {StatusCode}: {Error}",
+                    response.StatusCode, errorContent);
+
+                return null;
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error running quality audit for session {SessionId}", sessionId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Parse audit response from n8n
+    /// </summary>
+    private AuditResult ParseAuditResponse(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            var result = new AuditResult();
+
+            if (root.TryGetProperty("issues", out var issuesElem) && issuesElem.ValueKind == JsonValueKind.Array)
+            {
+                var issues = new List<AuditIssue>();
+                foreach (var issueElem in issuesElem.EnumerateArray())
+                {
+                    issues.Add(new AuditIssue
+                    {
+                        Category = issueElem.GetProperty("category").GetString() ?? "Other",
+                        Severity = issueElem.GetProperty("severity").GetString() ?? "Medium",
+                        Code = issueElem.GetProperty("code").GetString() ?? "UNKNOWN",
+                        Message = issueElem.GetProperty("message").GetString() ?? "",
+                        Location = issueElem.GetProperty("location").GetString() ?? "",
+                        Suggestion = issueElem.GetProperty("suggestion").GetString() ?? ""
+                    });
+                }
+                result.AiIssues = issues;
+            }
+
+            if (root.TryGetProperty("overallScore", out var scoreElem))
+            {
+                result.OverallScore = scoreElem.GetInt32();
+            }
+
+            if (root.TryGetProperty("summary", out var summaryElem))
+            {
+                result.Summary = summaryElem.GetString() ?? "";
+            }
+
+            result.Success = true;
+            return result;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error parsing audit response");
+            return new AuditResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    // ── Use Case AI Agents (4 tabs) ───────────────────────────────────────────
+    // All UC agents are called via ActiveBaseUrl so version switching works
+    // by flipping UseOpenRouterAgents in appsettings.json only.
+
+    /// <summary>
+    /// Agent 1 — UC Main Data: generate/enrich role, description, inputs, outputs, etc.
+    /// </summary>
+    public async Task<UcAgentResponse> CallUcMainDataAgentAsync(UcMainDataAgentRequest request)
+        => await PostToUcAgentAsync(_settings.UcMainDataEndpoint, request, "UC Main Data");
+
+    /// <summary>
+    /// Agent 2 — UC Business Rules: generate rule set based on UC type
+    /// </summary>
+    public async Task<UcAgentResponse> CallUcBusinessRulesAgentAsync(UcBusinessRulesAgentRequest request)
+        => await PostToUcAgentAsync(_settings.UcBusinessRulesEndpoint, request, "UC Business Rules");
+
+    /// <summary>
+    /// Agent 3 — UC Screen Fields: generate screen fields (skipped for action-only UCs)
+    /// </summary>
+    public async Task<UcAgentResponse> CallUcScreenFieldsAgentAsync(UcScreenFieldsAgentRequest request)
+        => await PostToUcAgentAsync(_settings.UcScreenFieldsEndpoint, request, "UC Screen Fields");
+
+    /// <summary>
+    /// Agent 4 — UC System Messages: generate messages with bidirectional field linking
+    /// </summary>
+    public async Task<UcAgentResponse> CallUcSystemMessagesAgentAsync(UcSystemMessagesAgentRequest request)
+        => await PostToUcAgentAsync(_settings.UcSystemMessagesEndpoint, request, "UC System Messages");
+
+    /// <summary>
+    /// Fix bare control characters (0x00-0x1F) that LLMs emit inside JSON string values.
+    /// Any control character inside a JSON string is illegal per RFC 8259 and causes parse errors.
+    /// We scan char-by-char, tracking quote and backslash-escape state, to only escape characters
+    /// that are genuinely inside a string literal.
+    /// </summary>
+    private static string SanitizeJsonControlChars(string raw)
+    {
+        // Quick exit: no control characters at all
+        bool hasControl = false;
+        foreach (char c in raw) { if (c < 0x20) { hasControl = true; break; } }
+        if (!hasControl) return raw;
+
+        var sb = new StringBuilder(raw.Length + 64);
+        bool inString = false;
+        bool escaped = false;
+
+        foreach (char c in raw)
+        {
+            if (escaped)
+            {
+                // Any char following a backslash (inside or outside string) — emit verbatim
+                sb.Append(c);
+                escaped = false;
+                continue;
+            }
+
+            if (c == '\\')
+            {
+                sb.Append(c);
+                escaped = true; // track regardless of inString so we never mis-count quotes
+                continue;
+            }
+
+            if (c == '"')
+            {
+                inString = !inString;
+                sb.Append(c);
+                continue;
+            }
+
+            if (inString && c < 0x20)
+            {
+                // All control characters MUST be escaped inside JSON strings (RFC 8259 §7)
+                switch (c)
+                {
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:   sb.Append($"\\u{(int)c:x4}"); break;
+                }
+                continue;
+            }
+
+            sb.Append(c);
+        }
+
+        return sb.ToString();
+    }
+
+    private async Task<UcAgentResponse> PostToUcAgentAsync(string endpointPath, object payload, string agentName)
+    {
+        try
+        {
+            var jsonContent = JsonSerializer.Serialize(payload, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = false,
+                // Omit null and empty-string optional fields — matches tester behavior
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+            });
+            var content = new StringContent(jsonContent, Encoding.UTF8, "application/json");
+
+            // Build absolute URL using ActiveBaseUrl (respects UseOpenRouterAgents toggle)
+            var activeBase = _settings.ActiveBaseUrl.TrimEnd('/');
+            var url = $"{activeBase}/{endpointPath.TrimStart('/')}";
+
+            _logger.LogInformation("Calling {AgentName} agent at {Url}", agentName, url);
+
+            var response = await ExecuteWithRetryAsync(() => _httpClient.PostAsync(url, content));
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                _logger.LogError("{AgentName} agent failed: {StatusCode} — {Error}", agentName, response.StatusCode, err);
+                return new UcAgentResponse { Success = false, Error = $"{response.StatusCode}: {err}" };
+            }
+
+            var raw = await response.Content.ReadAsStringAsync();
+            _logger.LogInformation("{AgentName} agent responded ({Bytes} chars)", agentName, raw.Length);
+
+            // Sanitize: LLMs sometimes embed bare control chars (newlines, tabs…) inside JSON strings,
+            // which violates RFC 8259 and causes "Unterminated string" parse errors.
+            var sanitized = SanitizeJsonControlChars(raw);
+
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(sanitized);
+            }
+            catch (JsonException je)
+            {
+                _logger.LogError(je,
+                    "{AgentName} agent returned unparseable JSON even after sanitization.\n" +
+                    "Raw first 600: {Raw}\n" +
+                    "Sanitized first 600: {San}",
+                    agentName,
+                    raw.Length > 600 ? raw[..600] : raw,
+                    sanitized.Length > 600 ? sanitized[..600] : sanitized);
+                return new UcAgentResponse { Success = false, Error = $"Agent returned malformed JSON: {je.Message}" };
+            }
+
+            // The agents return {success, data} envelope
+            using (doc)
+            {
+                var root = doc.RootElement;
+                var success = !root.TryGetProperty("success", out var sProp) || sProp.GetBoolean();
+                var error = root.TryGetProperty("error", out var eProp) ? eProp.GetString() : null;
+                object? data = null;
+                if (root.TryGetProperty("data", out var dProp))
+                    data = JsonSerializer.Deserialize<object>(dProp.GetRawText());
+
+                return new UcAgentResponse { Success = success, Data = data, Error = error };
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error calling {AgentName} agent", agentName);
+            return new UcAgentResponse { Success = false, Error = ex.Message };
+        }
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
 
     /// <summary>
     /// Classify a field's complexity to hint which AI model tier n8n should use.

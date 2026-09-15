@@ -1,0 +1,85 @@
+@* Views/Chat/Partials/_ProcessEditor.cshtml - Process list and management UI *@
+
+<div id="processEditor" class="process-editor mt-4" style="display: none;">
+    <div class="process-header d-flex justify-content-between align-items-center mb-3">
+        <h4 class="mb-0">إجراءات العمل</h4>
+        <button type="button" class="btn btn-primary btn-sm" onclick="addNewProcess()">
+            <i class="fas fa-plus"></i> إضافة إجراء
+        </button>
+    </div>
+
+    <div id="processList" class="process-list">
+        <!-- Processes will be rendered here -->
+        <div class="text-center text-muted py-5" id="noProcessesMessage">
+            <i class="fas fa-folder-open fa-3x mb-3"></i>
+            <p>لا توجد إجراءات عمل بعد. أضف الإجراء الأول.</p>
+        </div>
+    </div>
+
+    <!-- Activity Card Template (hidden) -->
+    <template id="activityCardTemplate">
+        <div class="activity-card card mb-2">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <div>
+                    <span class="activity-code text-primary fw-bold">ACT-001</span>
+                    <span class="activity-title mx-2"></span>
+                    <span class="badge bg-secondary">الدور: <span class="activity-role"></span></span>
+                </div>
+                <div class="btn-group">
+                    <button type="button" class="btn btn-sm btn-outline-primary" onclick="generateActivity(this)" title="توليد بالذكاء الاصطناعي">
+                        <i class="fas fa-magic"></i>
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteActivity(this)">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="activity-details">
+                    <div class="mb-2">
+                        <strong>المدخلات:</strong>
+                        <span class="activity-inputs text-muted"></span>
+                    </div>
+                    <div class="mb-2">
+                        <strong>المخرجات:</strong>
+                        <span class="activity-outputs text-muted"></span>
+                    </div>
+                </div>
+
+                <!-- Business Rules Section -->
+                <div class="mt-3">
+                    <h6 class="border-bottom pb-1">
+                        <i class="fas fa-gavel"></i>
+                        قواعد العمل
+                        <button type="button" class="btn btn-sm btn-link" onclick="toggleRulesEditor(this)">تعديل</button>
+                    </h6>
+                    <div class="business-rules-list"></div>
+                </div>
+
+                <!-- Screen Fields Section -->
+                <div class="mt-3">
+                    <h6 class="border-bottom pb-1">
+                        <i class="fas fa-desktop"></i>
+                        حقول الشاشة
+                        <button type="button" class="btn btn-sm btn-link" onclick="toggleFieldsEditor(this)">تعديل</button>
+                    </h6>
+                    <div class="screen-fields-list"></div>
+                </div>
+
+                <!-- System Messages Section -->
+                <div class="mt-3">
+                    <h6 class="border-bottom pb-1">
+                        <i class="fas fa-comment"></i>
+                        رسائل النظام
+                        <button type="button" class="btn btn-sm btn-link" onclick="toggleMessagesEditor(this)">تعديل</button>
+                    </h6>
+                    <div class="system-messages-list"></div>
+                </div>
+            </div>
+        </div>
+    </template>
+</div>
+
+@section Scripts {
+    <script src="~/js/process-editor.js"></script>
+}

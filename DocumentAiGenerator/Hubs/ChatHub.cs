@@ -770,80 +770,6 @@ public class ChatHub : Hub
     // ── Describe & Generate ────────────────────────────────────────────
 
     /// <summary>
-    /// Generate a complete BRD from a brief description. Called from the "Describe" screen.
-    /// Progress is pushed via BriefGenerationProgress events.
-    /// </summary>
-    public async Task GenerateFromBrief(string sessionId, string brief)
-    {
-        try
-        {
-            _logger.LogInformation("GenerateFromBrief called for session {SessionId}, brief length: {Length}",
-                sessionId, brief?.Length ?? 0);
-
-            if (string.IsNullOrWhiteSpace(brief))
-            {
-                await Clients.Caller.SendAsync("BriefGenerationProgress", new
-                {
-                    status = "error",
-                    message = "يرجى إدخال وصف المشروع",
-                    progress = 0
-                });
-                return;
-            }
-
-            var briefService = Context.GetHttpContext()?.RequestServices.GetService<BriefToDocumentService>();
-            if (briefService == null)
-            {
-                await Clients.Caller.SendAsync("BriefGenerationProgress", new
-                {
-                    status = "error",
-                    message = "خطأ في تهيئة الخدمة",
-                    progress = 0
-                });
-                return;
-            }
-
-            // Get session to find template and sections
-            var session = await _chatService.GetSessionBySessionIdAsync(sessionId);
-            if (session == null)
-            {
-                await Clients.Caller.SendAsync("BriefGenerationProgress", new
-                {
-                    status = "error",
-                    message = "الجلسة غير موجودة",
-                    progress = 0
-                });
-                return;
-            }
-
-            var selectedSections = !string.IsNullOrEmpty(session.SelectedSections)
-                ? System.Text.Json.JsonSerializer.Deserialize<List<int>>(session.SelectedSections) ?? new List<int>()
-                : new List<int>();
-
-            var userId = GetCurrentUserId();
-            var result = await briefService.GenerateFromBriefAsync(
-                sessionId, Context.ConnectionId, brief, session.TemplateId, selectedSections, userId);
-
-            // Send final result
-            await Clients.Caller.SendAsync("BriefGenerationComplete", result);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error in GenerateFromBrief for session {SessionId}", sessionId);
-            await Clients.Caller.SendAsync("BriefGenerationProgress", new
-            {
-                status = "error",
-                message = $"خطأ غير متوقع: {ex.Message}",
-                progress = 0
-            });
-        }
-    }
-
-    /// <summary>
-    /// Upload a document and extract its text for Describe & Generate.
-    /// The actual file upload goes through ChatController; this method triggers generation from extracted text.
-    /// </summary>
-    /// <summary>
     /// Re-run AI enhancement on a single field, optionally with a BA feedback note.
     /// Sends FieldProcessingComplete or FieldProcessingFailed when done.
     /// </summary>
@@ -921,10 +847,11 @@ public class ChatHub : Hub
 
             if (result.Success && !string.IsNullOrWhiteSpace(result.EnhancedValue))
             {
+                var camel = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
                 string? contradictionsJson = result.Contradictions?.Count > 0
-                    ? System.Text.Json.JsonSerializer.Serialize(result.Contradictions) : null;
+                    ? System.Text.Json.JsonSerializer.Serialize(result.Contradictions, camel) : null;
                 string? suggestionsJson = result.Suggestions?.Count > 0
-                    ? System.Text.Json.JsonSerializer.Serialize(result.Suggestions) : null;
+                    ? System.Text.Json.JsonSerializer.Serialize(result.Suggestions, camel) : null;
 
                 await docRepo.UpdateFieldAiResultAsync(
                     generatedFieldId, result.EnhancedValue, 2, DateTime.UtcNow,
@@ -962,56 +889,298 @@ public class ChatHub : Hub
         }
     }
 
-    public async Task GenerateFromUploadedText(string sessionId, string extractedText)
+    // ── US3: Process Builder Events ─────────────────────────────────────────
+
+    /// <summary>
+    /// Sent when AI enhancement starts for a process field (title, description, or flow diagram).
+    /// </summary>
+    public async Task SendProcessAiEnhancing(int processId, string fieldName)
     {
         try
         {
-            _logger.LogInformation("GenerateFromUploadedText called for session {SessionId}, text length: {Length}",
-                sessionId, extractedText?.Length ?? 0);
-
-            var briefService = Context.GetHttpContext()?.RequestServices.GetService<BriefToDocumentService>();
-            if (briefService == null)
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ProcessAiEnhancing", new
             {
-                await Clients.Caller.SendAsync("BriefGenerationProgress", new
-                {
-                    status = "error",
-                    message = "خطأ في تهيئة الخدمة",
-                    progress = 0
-                });
-                return;
-            }
-
-            var session = await _chatService.GetSessionBySessionIdAsync(sessionId);
-            if (session == null)
-            {
-                await Clients.Caller.SendAsync("BriefGenerationProgress", new
-                {
-                    status = "error",
-                    message = "الجلسة غير موجودة",
-                    progress = 0
-                });
-                return;
-            }
-
-            var selectedSections = !string.IsNullOrEmpty(session.SelectedSections)
-                ? System.Text.Json.JsonSerializer.Deserialize<List<int>>(session.SelectedSections) ?? new List<int>()
-                : new List<int>();
-
-            var userId2 = GetCurrentUserId();
-            var result = await briefService.GenerateFromUploadedTextAsync(
-                sessionId, Context.ConnectionId, extractedText ?? "", session.TemplateId, selectedSections, userId2);
-
-            await Clients.Caller.SendAsync("BriefGenerationComplete", result);
+                processId,
+                fieldName,
+                status = "processing"
+            });
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Error in GenerateFromUploadedText for session {SessionId}", sessionId);
-            await Clients.Caller.SendAsync("BriefGenerationProgress", new
+            _logger.LogError(ex, "Error sending ProcessAiEnhancing for process {ProcessId}", processId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when AI enhancement completes for a process field.
+    /// </summary>
+    public async Task SendProcessAiEnhanced(int processId, string fieldName, string enhancedValue)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ProcessAiEnhanced", new
             {
-                status = "error",
-                message = $"خطأ غير متوقع: {ex.Message}",
-                progress = 0
+                processId,
+                fieldName,
+                enhancedValue,
+                status = "completed"
             });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ProcessAiEnhanced for process {ProcessId}", processId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when AI starts generating a complete activity.
+    /// </summary>
+    public async Task SendActivityGenerating(int processId, string activityCode)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ActivityGenerating", new
+            {
+                processId,
+                activityCode,
+                status = "processing"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ActivityGenerating for process {ProcessId}", processId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when AI completes generating a full activity with rules, fields, and messages.
+    /// </summary>
+    public async Task SendActivityGenerated(int processId, int activityId, string activityCode, int businessRulesCount, int screenFieldsCount, int systemMessagesCount)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ActivityGenerated", new
+            {
+                processId,
+                activityId,
+                activityCode,
+                businessRulesCount,
+                screenFieldsCount,
+                systemMessagesCount,
+                status = "completed"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ActivityGenerated for process {ProcessId}", processId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when AI activity generation fails.
+    /// </summary>
+    public async Task SendActivityGenerationFailed(int processId, string activityCode, string error, bool retryAvailable)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ActivityGenerationFailed", new
+            {
+                processId,
+                activityCode,
+                error,
+                retryAvailable
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ActivityGenerationFailed for process {ProcessId}", processId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when AI starts generating a flow diagram.
+    /// </summary>
+    public async Task SendFlowDiagramGenerating(int processId)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("FlowDiagramGenerating", new
+            {
+                processId,
+                status = "processing"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending FlowDiagramGenerating for process {ProcessId}", processId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when AI completes generating a flow diagram.
+    /// </summary>
+    public async Task SendFlowDiagramGenerated(int processId, string mermaidCode, bool isValid)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("FlowDiagramGenerated", new
+            {
+                processId,
+                mermaidCode,
+                isValid,
+                status = "completed"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending FlowDiagramGenerated for process {ProcessId}", processId);
+        }
+    }
+
+    // ── US6: Quality Audit Events ───────────────────────────────────────────
+
+    /// <summary>
+    /// Sent when quality audit starts.
+    /// </summary>
+    public async Task SendAuditStarted(string documentInstanceId, string auditId)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("AuditStarted", new
+            {
+                documentInstanceId,
+                auditId,
+                status = "processing"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending AuditStarted for document {DocumentInstanceId}", documentInstanceId);
+        }
+    }
+
+    /// <summary>
+    /// Sent periodically during audit processing.
+    /// </summary>
+    public async Task SendAuditProgress(string documentInstanceId, string phase, int progressPercent, int issuesFoundSoFar)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("AuditProgress", new
+            {
+                documentInstanceId,
+                phase,
+                progressPercent,
+                issuesFoundSoFar
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending AuditProgress for document {DocumentInstanceId}", documentInstanceId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when quality audit completes.
+    /// </summary>
+    public async Task SendAuditCompleted(string documentInstanceId, int overallScore, Dictionary<string, int> issueSummary)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("AuditCompleted", new
+            {
+                documentInstanceId,
+                overallScore,
+                issueSummary,
+                status = "completed"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending AuditCompleted for document {DocumentInstanceId}", documentInstanceId);
+        }
+    }
+
+    // ── US5: Import Events ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Sent periodically during document import.
+    /// </summary>
+    public async Task SendImportProgress(string documentInstanceId, string phase, int progressPercent, int sectionsFound, int processesFound)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ImportProgress", new
+            {
+                documentInstanceId,
+                phase,
+                progressPercent,
+                sectionsFound,
+                processesFound
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ImportProgress for document {DocumentInstanceId}", documentInstanceId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when document import completes.
+    /// </summary>
+    public async Task SendImportCompleted(string documentInstanceId, int sectionsImported, int processesImported, int activitiesImported, int flaggedForReview)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ImportCompleted", new
+            {
+                documentInstanceId,
+                status = "completed",
+                summary = new
+                {
+                    sectionsImported,
+                    processesImported,
+                    activitiesImported,
+                    flaggedForReview
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ImportCompleted for document {DocumentInstanceId}", documentInstanceId);
+        }
+    }
+
+    /// <summary>
+    /// Sent when document import fails.
+    /// </summary>
+    public async Task SendImportFailed(string documentInstanceId, string error)
+    {
+        try
+        {
+            var userId = GetCurrentUserId();
+            await Clients.Group($"user_{userId}").SendAsync("ImportFailed", new
+            {
+                documentInstanceId,
+                error,
+                status = "failed"
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error sending ImportFailed for document {DocumentInstanceId}", documentInstanceId);
         }
     }
 }

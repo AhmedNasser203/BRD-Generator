@@ -90,7 +90,7 @@ namespace DocumentAiGenerator.Repositories
                 using var connection = new SqlConnection(_connectionString);
 
                 const string sql = @"
-                    SELECT 
+                    SELECT
                         t.Id,
                         t.TemplateId,
                         t.Code,
@@ -99,13 +99,14 @@ namespace DocumentAiGenerator.Repositories
                         t.SectionType,
                         t.IsRequired,
                         t.IsActive,
+                        t.SortOrder,
                         COUNT(f.Id) as FieldCount
                     FROM Sections t
                     LEFT JOIN Fields f ON t.Id = f.SectionId
                     WHERE t.TemplateId = @TemplateId AND t.IsActive = 1
-                    GROUP BY t.Id, t.TemplateId, t.Code, t.DisplayName, t.Description, 
+                    GROUP BY t.Id, t.TemplateId, t.Code, t.DisplayName, t.Description,
                              t.SectionType, t.IsRequired, t.IsActive, t.SortOrder
-                    ORDER BY t.IsRequired DESC, t.SortOrder, t.DisplayName";
+                    ORDER BY t.SortOrder, t.DisplayName";
 
                 var sections = await connection.QueryAsync<SectionDto>(sql, new { TemplateId = templateId });
 

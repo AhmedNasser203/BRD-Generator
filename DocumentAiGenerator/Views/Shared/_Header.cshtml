@@ -1,0 +1,73 @@
+@* Views/Shared/_Header.cshtml — global app header: brand, nav, breadcrumb, user *@
+@using System.Security.Claims
+
+@if (User.Identity?.IsAuthenticated == true)
+{
+    var controller = ViewContext.RouteData.Values["controller"]?.ToString() ?? "";
+    var action     = ViewContext.RouteData.Values["action"]?.ToString() ?? "";
+    var userName   = User.FindFirst("ArabicName")?.Value
+                     ?? User.FindFirst(ClaimTypes.Name)?.Value
+                     ?? User.Identity.Name
+                     ?? "";
+    var isAdmin = User.IsInRole("Admin");
+
+    var crumbs = new List<(string Text, string? Url)> { ("الرئيسية", "/Chat") };
+    if      (controller == "Chat")                            crumbs.Add(("محرر الوثائق",       null));
+    else if (controller == "Admin")                           crumbs.Add(("إدارة التعليمات",    null));
+    else if (controller == "Home" && action == "Privacy")     crumbs.Add(("الخصوصية",           null));
+    else if (controller == "Home")                            crumbs.Add(("الرئيسية",           null));
+    else if (controller == "Auth")                            crumbs.Add(("تغيير كلمة المرور",  null));
+
+    <header class="app-header">
+        <div class="app-header-inner">
+
+            <a href="/Chat" class="app-header-brand" aria-label="CST Docs — الرئيسية">
+                <i class="fas fa-file-alt" aria-hidden="true"></i>
+                <span>CST Docs</span>
+            </a>
+
+            <nav class="app-header-nav" aria-label="القائمة الرئيسية">
+                <a href="/Chat"
+                   class="app-nav-link @(controller == "Chat" ? "is-active" : "")">
+                    <i class="fas fa-edit" aria-hidden="true"></i>
+                    <span>المحرر</span>
+                </a>
+                @if (isAdmin)
+                {
+                    <a href="/Admin/Prompts"
+                       class="app-nav-link @(controller == "Admin" ? "is-active" : "")">
+                        <i class="fas fa-robot" aria-hidden="true"></i>
+                        <span>الإدارة</span>
+                    </a>
+                }
+            </nav>
+
+            <nav class="app-breadcrumb" aria-label="مسار التنقل">
+                @for (int i = 0; i < crumbs.Count; i++)
+                {
+                    var (text, url) = crumbs[i];
+                    bool isLast = i == crumbs.Count - 1;
+                    if (i > 0) { <span class="bc-sep" aria-hidden="true">/</span> }
+                    if (isLast || url == null)
+                    {
+                        <span class="bc-item @(isLast ? "bc-current" : "")">@text</span>
+                    }
+                    else
+                    {
+                        <a href="@url" class="bc-item bc-link">@text</a>
+                    }
+                }
+            </nav>
+
+            <div class="app-header-user">
+                <i class="fas fa-user-circle app-header-user-icon" aria-hidden="true"></i>
+                <span class="app-header-username">@userName</span>
+                <a href="/Auth/Logout" class="app-header-logout">
+                    <i class="fas fa-sign-out-alt" aria-hidden="true"></i>
+                    <span>خروج</span>
+                </a>
+            </div>
+
+        </div>
+    </header>
+}

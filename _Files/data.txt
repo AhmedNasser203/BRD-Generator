@@ -1,8 +1,0 @@
-when i open it i got the foloowing
-1- i cant edit content as it make empty page
-2-i cant finish it and download word BRd 
-3- i suggest to remove signalR and make session with url "change routing"
-4-change thecolor of the app instead of black and green make it with good flate design becasue it felt like genrated with Ai  make it light and modern
-5-i told you try to generate new Brd like originals and compare generated word document (i still cant find where download word document link ) with orginal document
-6-check quality og generated word document and enhance recursivly till you got a perfect result 
-7- check performance of the app and building process and enhance it

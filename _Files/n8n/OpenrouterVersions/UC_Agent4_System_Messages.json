@@ -1,0 +1,72 @@
+{
+  "name": "UC: System Messages",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "uc-system-messages", "responseMode": "responseNode", "options": {} },
+      "id": "uc4-wh", "name": "Webhook",
+      "type": "n8n-nodes-base.webhook", "typeVersion": 2.1,
+      "position": [0, 0], "webhookId": "uc-system-messages-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\n\nlet ucType = (body.ucType || '').trim();\nif (!ucType) {\n  const title = (body.ucTitle || '').toLowerCase();\n  const actionKw      = ['إلغاء','رفض','موافقة','اعتماد','إغلاق','cancel','reject','approve','close'];\n  const integrationKw = ['استعلام','ربط تلقائي','تكامل تلقائي','api','webhook','batch'];\n  const isAction      = actionKw.some(k => title.includes(k));\n  const isIntegration = integrationKw.some(k => title.includes(k));\n  ucType = isIntegration ? 'integration' : isAction ? 'action-only' : 'screen';\n}\n\nconst ucRole = (body.ucRole || '').trim() || 'المستخدم';\nconst screenFields  = body.screenFields  || [];\nconst businessRules = body.businessRules || [];\n\n// Enrichment from Agent 1 (optional)\nconst mainData = body.mainData || null;\nconst integrationPointsSummary = mainData?.integrationPoints\n  ? `نقاط التكامل: ${mainData.integrationPoints}`\n  : '';\n\nconst screenFieldsSummary = screenFields.length > 0\n  ? screenFields\n      .filter(f => f.type !== 'Button' && f.type !== 'Label')\n      .map(f => `- ${f.code}: ${f.title} (${f.type}, ${f.isMandatory ? 'إلزامي' : 'اختياري'})`)\n      .join('\\n')\n  : '(لا توجد حقول شاشة)';\n\nconst exceptionRulesSummary = businessRules.length > 0\n  ? businessRules\n      .filter(r => r.category === 'exception' || r.category === 'validation')\n      .slice(0, 8)\n      .map(r => `- ${r.code}: ${r.text}`)\n      .join('\\n')\n  : '(لا توجد قواعد استثناء)';\n\nreturn {\n  systemName:              body.systemName   || 'غير محدد',\n  ucTitle:                 body.ucTitle      || '',\n  ucRole,\n  ucType,\n  screenFields,\n  screenFieldsSummary,\n  exceptionRulesSummary,\n  integrationPointsSummary\n};"
+      },
+      "id": "uc4-prep", "name": "Prepare Input",
+      "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=قم بتوليد رسائل النظام لحالة الاستخدام: {{ $json.ucTitle }}",
+        "options": {
+          "systemMessage": "=أنت متخصص في تجربة المستخدم وتصميم رسائل النظام للجهات الحكومية السعودية.\nمهمتك: توليد رسائل النظام المرتبطة بحالة استخدام محددة وربطها بحقول الشاشة.\n\n## السياق\nاسم النظام: {{ $json.systemName }}\nعنوان حالة الاستخدام: {{ $json.ucTitle }}\nالجهة أو المستخدم المسؤول: {{ $json.ucRole }}\nنوع حالة الاستخدام: {{ $json.ucType }}\n{{ $json.integrationPointsSummary }}\n\n## حقول الشاشة الحالية\n{{ $json.screenFieldsSummary }}\n\n## قواعد العمل ذات الصلة\n{{ $json.exceptionRulesSummary }}\n\n## تعليمات الإثراء\n- إذا كانت نقاط التكامل متاحة، أضف رسائل خطأ خاصة بفشل كل نظام تكامل\n- لكل حقل إلزامي في الشاشة يجب أن توجد رسالة خطأ مرتبطة به\n- إذا كانت قواعد الاستثناء متاحة، أضف رسائل تغطي كل استثناء\n\n## فئات الرسائل الإلزامية\n1. رسائل النجاح (1-2): تأكيد اكتمال حالة الاستخدام\n2. رسائل الخطأ (2-4): خطأ في البيانات المدخلة، خطأ في التكامل إن وجد\n3. رسائل التحذير (1-2): تنبيهات قبل إجراء لا رجعة فيه\n4. رسائل المعلومات (1-3): إرشادات للمستخدم أثناء التعبئة\n\n## قواعد الربط\n- في updatedScreenFields أضف كود الرسالة في linkedMessages لكل حقل مرتبط\n- الرسائل العامة لا ترتبط بحقل محدد\n\n## قنوات الإرسال\n- Screen: رسائل تظهر في الواجهة مباشرة\n- Email: إشعارات مهمة بالبريد الإلكتروني\n- SMS: تأكيدات وتنبيهات عاجلة\n\n## قواعد تنسيق JSON إلزامية\n- لا تستخدم رمز • أو أي رمز قائمة داخل قيم JSON\n- لا تستخدم tab character أو أي control character داخل النصوص\n- افصل العناصر داخل النصوص بفاصلة عادية فقط\n- لا تضع أي نص قبل أو بعد JSON\n- لا تستخدم ```json أو ``` في ردك — أرجع JSON مباشرة بدون أي wrapper\n\n## تنسيق المخرج — JSON فقط\n{\n  \"systemMessages\": [\n    { \"code\": \"MSG-001\", \"text\": \"نص الرسالة\", \"type\": \"Success|Error|Warning|Info\", \"channel\": \"Screen|Email|SMS\", \"linkedFields\": [\"FLD-001\"] }\n  ],\n  \"updatedScreenFields\": [\n    { \"code\": \"FLD-001\", \"linkedMessages\": [\"MSG-002\"] }\n  ]\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1, "position": [480, 0],
+      "id": "uc4-agent", "name": "AI Agent", "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": { "model": "openai/gpt-4.1", "options": {} },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1, "position": [480, 192],
+      "id": "uc4-llm", "name": "OpenRouter Chat Model",
+      "credentials": { "openRouterApi": { "id": "fKwx8GCiuqDj7qVQ", "name": "OpenRouter account" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json.output || $json.text || '{}';\nlet parsed;\nif (typeof raw === 'object') {\n  parsed = raw;\n} else {\n  raw = raw.replace(/\\\\n/g,'\\n').replace(/\\\\t/g,' ').replace(/\\\\r/g,'').replace(/\\\\\"/g,'\"');\n  raw = raw.replace(/```json/gi,'').replace(/```/g,'').trim();\n  raw = raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\n  try { parsed = JSON.parse(raw); }\n  catch(e) {\n    const s = raw.indexOf('{'), e2 = raw.lastIndexOf('}');\n    if (s >= 0 && e2 > s) { try { parsed = JSON.parse(raw.substring(s,e2+1)); } catch {} }\n    if (!parsed) return { success: false, error: 'Parse failed: '+raw.substring(0,300), data: null };\n  }\n}\nif (Array.isArray(parsed.systemMessages)) {\n  parsed.systemMessages = parsed.systemMessages.map((m,i) => ({\n    code:         m.code         || `MSG-${String(i+1).padStart(3,'0')}`,\n    text:         m.text         || '',\n    type:         m.type         || 'Info',\n    channel:      m.channel      || 'Screen',\n    linkedFields: m.linkedFields || []\n  }));\n}\nif (!Array.isArray(parsed.updatedScreenFields)) parsed.updatedScreenFields = [];\nconst originalFields = $('Prepare Input').first().json.screenFields || [];\nconst mergedFields = originalFields.map(f => {\n  const upd = parsed.updatedScreenFields.find(u => u.code === f.code);\n  return upd ? { ...f, linkedMessages: upd.linkedMessages } : f;\n});\nreturn { success: true, data: { systemMessages: parsed.systemMessages, screenFields: mergedFields } };"
+      },
+      "id": "uc4-parser", "name": "Response Parser",
+      "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [720, 0]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}", "options": {} },
+      "id": "uc4-res", "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [960, 0]
+    },
+    {
+      "parameters": { "jsCode": "return { success: false, error: ($json.error?.message || $json.message || 'AI Agent failed'), data: null };" },
+      "id": "uc4-err", "name": "Error Handler",
+      "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [720, 200]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}", "options": { "responseCode": 200 } },
+      "id": "uc4-errres", "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [960, 200]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook":               { "main": [[{ "node": "Prepare Input",   "type": "main", "index": 0 }]] },
+    "Prepare Input":         { "main": [[{ "node": "AI Agent",        "type": "main", "index": 0 }]] },
+    "AI Agent":              { "main": [[{ "node": "Response Parser", "type": "main", "index": 0 }],[{ "node": "Error Handler","type":"main","index":0 }]] },
+    "OpenRouter Chat Model": { "ai_languageModel": [[{ "node": "AI Agent", "type": "ai_languageModel", "index": 0 }]] },
+    "Response Parser":       { "main": [[{ "node": "Webhook Response","type": "main", "index": 0 }]] },
+    "Error Handler":         { "main": [[{ "node": "Error Response",  "type": "main", "index": 0 }]] }
+  },
+  "active": true,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "instanceId": "e15a9b1431eb35095e874232848e786d69a49e0b93f8efbc687cc28f88249d92" },
+  "tags": []
+}

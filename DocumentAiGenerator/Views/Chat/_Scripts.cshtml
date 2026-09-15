@@ -1,9 +1,10 @@
-﻿@* Views/Chat/_Scripts.cshtml - JavaScript Scripts with Theme Support *@
+﻿@* Views/Chat/_Scripts.cshtml - JavaScript Scripts with Bootstrap 5 *@
 
 <!-- Include JavaScript files -->
 <script src="~/js/document-app.js" asp-append-version="true"></script>
-@* <script src="~/js/global.js" asp-append-version="true"></script> *@
-<script src="~/js/theme-toggle.js" asp-append-version="true"></script>
+<script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js" asp-append-version="true"></script>
+<script src="~/js/process-editor.js" asp-append-version="true"></script>
+<script src="~/js/mermaid-renderer.js" asp-append-version="true"></script>
 
 <script>
     // Initialize user data for JavaScript
@@ -12,6 +13,8 @@
         name: '@ViewBag.UserName',
         email: '@ViewBag.UserEmail'
     };
+    // Session to auto-load on page open (from URL route or query string)
+    window.initialSessionId = '@(ViewBag.InitialSessionId ?? "")';
 
     // User menu functions
     function toggleUserMenu() {
@@ -253,7 +256,7 @@
             // F1 for help
             if (e.key === 'F1') {
                 e.preventDefault();
-                showToast('مساعدة: Alt+N = وثيقة جديدة، Alt+S = بحث، Ctrl+Shift+T = تبديل الوضع المظلم', 'info', 5000);
+                showToast('مساعدة: Alt+N = وثيقة جديدة، Alt+S = بحث', 'info', 5000);
             }
         });
     }
@@ -288,15 +291,6 @@
 
     // Performance monitoring
     function setupPerformanceMonitoring() {
-        // Monitor theme switch performance
-        document.addEventListener('themeChanged', (e) => {
-            const start = performance.now();
-            requestAnimationFrame(() => {
-                const end = performance.now();
-                console.log(`Theme switch took ${end - start} milliseconds`);
-            });
-        });
-
         // Monitor large list rendering
         const observerCallback = (entries) => {
             entries.forEach(entry => {
@@ -456,40 +450,6 @@
 
         console.log('Enhanced UI features initialized');
     });
-
-    // Theme integration callbacks
-    if (window.ThemeAPI) {
-        window.ThemeAPI.onThemeChange((theme) => {
-            // Update any theme-dependent UI elements
-            updateThemeDependentElements(theme);
-        });
-    }
-
-    function updateThemeDependentElements(theme) {
-        // Update iframe themes if any
-        document.querySelectorAll('iframe').forEach(iframe => {
-            try {
-                const iframeDoc = iframe.contentDocument || iframe.contentWindow.document;
-                if (iframeDoc) {
-                    iframeDoc.documentElement.setAttribute('data-theme', theme);
-                }
-            } catch (e) {
-                // Cross-origin restriction, ignore
-            }
-        });
-
-        // Update any embedded charts or visualizations
-        if (window.updateChartsTheme) {
-            window.updateChartsTheme(theme);
-        }
-
-        // Update syntax highlighting if present
-        if (window.hljs) {
-            document.querySelectorAll('pre code').forEach(block => {
-                window.hljs.highlightElement(block);
-            });
-        }
-    }
 
     // Export global functions
     window.AppUtils = {

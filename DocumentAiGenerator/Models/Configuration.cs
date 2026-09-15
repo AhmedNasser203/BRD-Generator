@@ -2,7 +2,7 @@
 {
     public class DocxSettings
     {
-        public string TemplatePath { get; set; } = "Templates/brd-template.docx";
+        public string TemplatePath { get; set; } = "Templates/brs-template.docx";
         public bool DefaultIncludeToc { get; set; } = true;
         public bool DefaultIncludeHeaderFooter { get; set; } = true;
         public int MaxGenerationTimeSeconds { get; set; } = 60;

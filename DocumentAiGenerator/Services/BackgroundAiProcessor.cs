@@ -1,20 +1,18 @@
 using System.Diagnostics;
 using System.Text.Json;
-using DocumentAiGenerator.Hubs;
 using DocumentAiGenerator.Models;
 using DocumentAiGenerator.Repositories;
-using Microsoft.AspNetCore.SignalR;
 
 namespace DocumentAiGenerator.Services;
 
 /// <summary>
 /// Processes section fields with AI in the background after section submission.
-/// Uses SemaphoreSlim(3) to limit concurrent n8n calls and pushes SignalR events
+/// Uses SemaphoreSlim(3) to limit concurrent n8n calls and pushes SSE events
 /// to the submitting user as each field completes.
 /// </summary>
 public class BackgroundAiProcessor
 {
-    private readonly IHubContext<ChatHub> _hubContext;
+    private readonly SseConnectionManager _sseMgr;
     private readonly DynamicDocumentGenerator _documentGenerator;
     private readonly GeneratedDocumentRepository _generatedDocumentRepository;
     private readonly IServiceScopeFactory _serviceScopeFactory;
@@ -23,13 +21,13 @@ public class BackgroundAiProcessor
     private static readonly SemaphoreSlim _n8nSemaphore = new(3, 3);
 
     public BackgroundAiProcessor(
-        IHubContext<ChatHub> hubContext,
+        SseConnectionManager sseMgr,
         DynamicDocumentGenerator documentGenerator,
         GeneratedDocumentRepository generatedDocumentRepository,
         IServiceScopeFactory serviceScopeFactory,
         ILogger<BackgroundAiProcessor> logger)
     {
-        _hubContext = hubContext;
+        _sseMgr = sseMgr;
         _documentGenerator = documentGenerator;
         _generatedDocumentRepository = generatedDocumentRepository;
         _serviceScopeFactory = serviceScopeFactory;
@@ -39,7 +37,7 @@ public class BackgroundAiProcessor
     /// <summary>
     /// Launches background AI processing for all AI-eligible fields in a section.
     /// Fields with DataProcessingTypeId == 2 are sent to n8n; others are skipped.
-    /// Results are pushed via SignalR to the group "user_{userId}".
+    /// Results are pushed via SSE to the connected user.
     /// </summary>
     public void ProcessSectionFieldsAsync(
         string sessionId,
@@ -57,7 +55,7 @@ public class BackgroundAiProcessor
             if (aiFields.Count == 0)
             {
                 _logger.LogInformation("Section {SectionId} in session {SessionId} has no AI fields — skipping background processor", sectionId, sessionId);
-                await _hubContext.Clients.Group($"user_{userId}").SendAsync("SectionAiComplete", new SectionAiCompleteDto
+                _sseMgr.Push(userId, "SectionAiComplete", new SectionAiCompleteDto
                 {
                     SessionId = sessionId,
                     SectionId = sectionId,
@@ -89,7 +87,7 @@ public class BackgroundAiProcessor
             _logger.LogInformation("Background AI complete for session {SessionId}, section {SectionId}: {ProcessedCount} processed, {FailedCount} failed", sessionId, sectionId, processedCount, failedCount);
 
             // Notify client that all fields for this section are done
-            await _hubContext.Clients.Group($"user_{userId}").SendAsync("SectionAiComplete", new SectionAiCompleteDto
+            _sseMgr.Push(userId, "SectionAiComplete", new SectionAiCompleteDto
             {
                 SessionId = sessionId,
                 SectionId = sectionId,
@@ -137,12 +135,15 @@ public class BackgroundAiProcessor
 
             if (result.Success && !string.IsNullOrWhiteSpace(result.EnhancedValue))
             {
-                // Serialize contradictions/suggestions for DB storage
+                // Serialize contradictions/suggestions for DB storage. Force camelCase so the
+                // browser-side renderer (which reads c.conflictingField / c.description) can
+                // pick up the values — without this the popup renders empty bullets.
+                var camel = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
                 string? contradictionsJson = result.Contradictions?.Count > 0
-                    ? JsonSerializer.Serialize(result.Contradictions)
+                    ? JsonSerializer.Serialize(result.Contradictions, camel)
                     : null;
                 string? suggestionsJson = result.Suggestions?.Count > 0
-                    ? JsonSerializer.Serialize(result.Suggestions)
+                    ? JsonSerializer.Serialize(result.Suggestions, camel)
                     : null;
 
                 // Persist AI result and mark complete (status = 2)
@@ -154,7 +155,7 @@ public class BackgroundAiProcessor
                     contradictionsJson,
                     suggestionsJson);
 
-                await _hubContext.Clients.Group($"user_{userId}").SendAsync("FieldProcessingComplete", new FieldProcessingCompleteDto
+                _sseMgr.Push(userId, "FieldProcessingComplete", new FieldProcessingCompleteDto
                 {
                     SessionId = sessionId,
                     FieldId = field.FieldId,
@@ -170,7 +171,7 @@ public class BackgroundAiProcessor
                 // Both attempts failed — mark failed (status = 3)
                 await _generatedDocumentRepository.UpdateFieldAiStatusAsync(field.GeneratedFieldId, 3, DateTime.UtcNow);
 
-                await _hubContext.Clients.Group($"user_{userId}").SendAsync("FieldProcessingFailed", new FieldProcessingFailedDto
+                _sseMgr.Push(userId, "FieldProcessingFailed", new FieldProcessingFailedDto
                 {
                     SessionId = sessionId,
                     FieldId = field.FieldId,
@@ -195,7 +196,7 @@ public class BackgroundAiProcessor
                 _logger.LogError(dbEx, "Failed to mark field {GeneratedFieldId} as failed after processing error", field.GeneratedFieldId);
             }
 
-            await _hubContext.Clients.Group($"user_{userId}").SendAsync("FieldProcessingFailed", new FieldProcessingFailedDto
+            _sseMgr.Push(userId, "FieldProcessingFailed", new FieldProcessingFailedDto
             {
                 SessionId = sessionId,
                 FieldId = field.FieldId,

@@ -1,0 +1,885 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>BRD Field Tester</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&family=Geist:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+<style>
+:root{--bg:#0e0f11;--sf:#16181c;--sf2:#1e2026;--bd:#2a2d35;--bd2:#383c47;--tx:#e8eaf0;--mu:#7a7f8e;--dm:#4a4f5e;--ac:#4f8ef7;--ac2:#1a2d52;--gn:#3ecf8e;--gn2:#0f2e20;--rd:#f26b6b;--rd2:#2e1010;--am:#f5a623;--am2:#2e2010}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--tx);font-family:'Geist',sans-serif;font-size:14px;min-height:100vh;line-height:1.6}
+.hdr{border-bottom:1px solid var(--bd);padding:0 24px;display:flex;align-items:center;gap:12px;height:52px;position:sticky;top:0;background:var(--bg);z-index:100}
+.logo{font-family:'Instrument Serif',serif;font-size:18px;font-style:italic}
+.logo b{color:var(--ac);font-style:normal}
+.hbadge{background:var(--ac2);color:var(--ac);font-size:10px;padding:2px 8px;border-radius:20px;font-weight:600;border:1px solid #1e3d7a}
+.hsep{flex:1}
+.urlwrap{display:flex;align-items:center;gap:8px;background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:0 12px;height:34px}
+.urlwrap label{font-size:11px;color:var(--mu);white-space:nowrap}
+.urlwrap input{background:none;border:none;outline:none;color:var(--tx);font-family:'DM Mono',monospace;font-size:12px;width:240px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--dm);flex-shrink:0;transition:background .3s}
+.dot.live{background:var(--gn);box-shadow:0 0 6px var(--gn)}
+
+.main{display:grid;grid-template-columns:220px 380px 1fr;height:calc(100vh - 52px);overflow:hidden}
+
+/* ── Col 1: Tree ── */
+.col1{border-right:1px solid var(--bd);overflow-y:auto;padding:12px 10px}
+.slbl{font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--dm);margin-bottom:8px;display:block}
+.sec-hdr{display:flex;align-items:center;gap:5px;padding:6px 7px;border-radius:6px;cursor:pointer;transition:background .1s;margin-bottom:1px;user-select:none}
+.sec-hdr:hover{background:var(--sf)}
+.sec-arr{font-size:9px;color:var(--dm);transition:transform .15s;flex-shrink:0}
+.sec-hdr.open .sec-arr{transform:rotate(90deg)}
+.sec-nm{font-size:11px;font-weight:500;flex:1}
+.sec-cnt{font-size:10px;color:var(--dm)}
+.sec-flds{display:none;padding-left:10px;margin-bottom:4px}
+.sec-flds.open{display:block}
+.fi{display:flex;align-items:center;gap:5px;padding:5px 7px;border-radius:5px;cursor:pointer;transition:background .1s;margin-bottom:1px;position:relative}
+.fi:hover{background:var(--sf)}
+.fi.sel{background:var(--ac2);border:1px solid var(--ac)}
+.fi.done{border-left:2px solid var(--gn)}
+.fi.err{border-left:2px solid var(--rd)}
+.fi.running .fi-dot{animation:pulse 1s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+.fi-nm{font-size:11px;flex:1;line-height:1.3}
+.fi-dot{width:5px;height:5px;border-radius:50%;background:var(--dm);flex-shrink:0}
+.fi.done .fi-dot{background:var(--gn)}
+.fi.err .fi-dot{background:var(--rd)}
+.fi.running .fi-dot{background:var(--am)}
+.fi-mdl{font-size:9px;padding:1px 4px;border-radius:3px}
+.mh{background:var(--am2);color:var(--am)}
+.ml{background:var(--ac2);color:var(--ac)}
+
+/* ── Col 2: Input + Prompt ── */
+.col2{border-right:1px solid var(--bd);overflow-y:auto;display:flex;flex-direction:column}
+.col2-top{padding:14px;border-bottom:1px solid var(--bd);display:flex;flex-direction:column;gap:10px}
+.col2-prompt{flex:1;display:flex;flex-direction:column;padding:14px;gap:10px;min-height:0}
+label.fl{font-size:11px;color:var(--mu);display:block;margin-bottom:3px}
+.opt{font-size:10px;color:var(--dm);margin-left:4px;font-style:italic}
+input[type=text],select{width:100%;background:var(--sf);border:1px solid var(--bd);border-radius:7px;color:var(--tx);font-family:'Geist',sans-serif;font-size:13px;padding:7px 10px;outline:none;transition:border-color .15s}
+input:focus,select:focus{border-color:var(--ac)}
+textarea{width:100%;background:var(--sf);border:1px solid var(--bd);border-radius:7px;color:var(--tx);font-size:13px;padding:7px 10px;outline:none;transition:border-color .15s;resize:vertical;line-height:1.5;font-family:'Geist',sans-serif}
+textarea:focus{border-color:var(--ac)}
+textarea.mono{font-family:'DM Mono',monospace;font-size:11px;line-height:1.65}
+select{cursor:pointer}
+select option{background:var(--sf2)}
+.r2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.divider{border:none;border-top:1px solid var(--bd);margin:2px 0}
+
+.prompt-hdr{display:flex;align-items:center;gap:7px;margin-bottom:6px}
+.prompt-title{font-size:11px;font-weight:500;flex:1}
+.prompt-badge{font-size:9px;padding:1px 5px;border-radius:4px}
+.pmod{background:var(--am2);color:var(--am);border:1px solid #4d3510}
+.btn-reset{background:none;border:1px solid var(--bd);border-radius:5px;color:var(--mu);font-size:10px;padding:2px 7px;cursor:pointer;font-family:'Geist',sans-serif;transition:all .1s}
+.btn-reset:hover{color:var(--tx);border-color:var(--bd2)}
+.btn-copy-p{background:none;border:1px solid var(--bd);border-radius:5px;color:var(--mu);font-size:10px;padding:2px 7px;cursor:pointer;font-family:'Geist',sans-serif;transition:all .1s}
+.btn-copy-p:hover{color:var(--tx);border-color:var(--bd2)}
+.btn-copy-p.ok{color:var(--gn);border-color:var(--gn)}
+
+.btnp{background:var(--ac);color:#fff;border:none;border-radius:7px;padding:8px 14px;font-family:'Geist',sans-serif;font-size:13px;font-weight:500;cursor:pointer;transition:opacity .15s;width:100%}
+.btnp:hover{opacity:.88}
+.btnp:disabled{opacity:.4;cursor:not-allowed}
+.btng{background:none;color:var(--mu);border:1px solid var(--bd);border-radius:7px;padding:7px 12px;font-family:'Geist',sans-serif;font-size:12px;cursor:pointer;transition:all .15s;width:100%}
+.btng:hover{border-color:var(--bd2);color:var(--tx)}
+.br2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.spin{display:inline-block;width:11px;height:11px;border:2px solid var(--bd2);border-top-color:var(--ac);border-radius:50%;animation:sp .7s linear infinite;vertical-align:middle;margin-left:4px}
+@keyframes sp{to{transform:rotate(360deg)}}
+
+/* ── Col 3: Results ── */
+.col3{display:flex;flex-direction:column;overflow:hidden}
+.rh{border-bottom:1px solid var(--bd);padding:0 18px;display:flex;align-items:center;gap:10px;height:44px;flex-shrink:0}
+.rhtitle{font-size:13px;font-weight:500}
+.rhsub{font-size:12px;color:var(--mu)}
+.rhsep{flex:1}
+.tabs{display:flex;border-bottom:1px solid var(--bd);padding:0 18px;flex-shrink:0}
+.tab{padding:8px 12px;font-size:12px;font-weight:500;color:var(--mu);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-1px;transition:all .15s;white-space:nowrap}
+.tab:hover{color:var(--tx)}
+.tab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.rarea{flex:1;overflow-y:auto;padding:14px 18px}
+.rp{display:none}
+.rp.on{display:block}
+
+/* Result cards */
+.rc{background:var(--sf);border:1px solid var(--bd);border-radius:9px;padding:13px;margin-bottom:11px}
+.rc-lbl{font-size:10px;color:var(--mu);margin-bottom:6px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}
+.rc-val{font-size:13px;color:var(--tx);line-height:1.75;direction:rtl;text-align:right;white-space:pre-wrap;word-break:break-word;font-family:'Geist',sans-serif}
+.warn-c{background:var(--am2);border:1px solid #4d3510;border-radius:9px;padding:11px;margin-bottom:11px}
+.warn-i{font-size:12px;color:var(--am);margin-bottom:3px;direction:rtl;text-align:right}
+.sug-c{background:var(--ac2);border:1px solid #1e3d7a;border-radius:9px;padding:11px;margin-bottom:11px}
+.sug-i{font-size:12px;color:var(--ac);margin-bottom:3px;direction:rtl;text-align:right}
+.meta-c{background:var(--sf2);border:1px solid var(--bd);border-radius:7px;padding:8px 11px;margin-bottom:11px}
+
+/* JSON */
+.jtb{display:flex;align-items:center;gap:8px;margin-bottom:7px}
+.jlbl{font-size:11px;color:var(--mu)}
+.cbtn{background:var(--sf2);border:1px solid var(--bd);border-radius:5px;color:var(--mu);font-size:11px;padding:3px 9px;cursor:pointer;font-family:'Geist',sans-serif;transition:all .15s;margin-left:auto}
+.cbtn:hover{color:var(--tx);border-color:var(--bd2)}
+.cbtn.ok{color:var(--gn);border-color:var(--gn)}
+pre.json{background:var(--sf);border:1px solid var(--bd);border-radius:9px;padding:12px;font-family:'DM Mono',monospace;font-size:11px;line-height:1.7;overflow-x:auto;white-space:pre;color:var(--tx);max-height:600px;overflow-y:auto}
+
+/* Log */
+.log{background:var(--sf);border:1px solid var(--bd);border-radius:9px;padding:10px 13px;font-family:'DM Mono',monospace;font-size:11px;line-height:1.8;max-height:600px;overflow-y:auto}
+.ll{display:flex;gap:8px}
+.lt{color:var(--dm);flex-shrink:0}
+.li{color:var(--ac)}.lok{color:var(--gn)}.le{color:var(--rd)}.lw{color:var(--am)}
+
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;height:260px;gap:8px;color:var(--dm)}
+.eico{width:42px;height:42px;border:1px solid var(--bd);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:17px}
+.pl{display:inline-block;font-size:10px;padding:1px 6px;border-radius:10px;font-weight:500}
+.pg{background:var(--gn2);color:var(--gn);border:1px solid #1a4d35}
+.pr{background:var(--rd2);color:var(--rd);border:1px solid #4d1010}
+::-webkit-scrollbar{width:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--bd2);border-radius:3px}
+</style>
+</head>
+<body>
+
+<header class="hdr">
+  <div class="logo">BRD Field <b>Tester</b></div>
+  <div class="hbadge">Document AI Generator</div>
+  <div class="hsep"></div>
+  <div class="urlwrap">
+    <div class="dot" id="dot"></div>
+    <label>n8n URL</label>
+    <input type="text" id="baseurl" value="http://localhost:5678/webhook"/>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- ══ COL 1: Section Tree ══ -->
+  <div class="col1">
+    <span class="slbl">Sections & Fields</span>
+    <div id="tree"></div>
+  </div>
+
+  <!-- ══ COL 2: Input + Prompt Editor ══ -->
+  <div class="col2">
+    <div class="col2-top">
+      <span class="slbl">Project Context</span>
+      <div>
+        <label class="fl">Project name — اسم المشروع</label>
+        <input type="text" id="projectName" value="نظام إدارة المخالفات"/>
+      </div>
+      <div>
+        <label class="fl">Document type</label>
+        <input type="text" id="documentType" value="وثيقة متطلبات الأعمال"/>
+      </div>
+      <div class="r2">
+        <div>
+          <label class="fl">Session ID</label>
+          <input type="text" id="sessionId" value="test-001"/>
+        </div>
+        <div>
+          <label class="fl">Processing type</label>
+          <select id="procType">
+            <option value="2">2 — AI Enhancement</option>
+            <option value="1">1 — Passthrough</option>
+          </select>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <span class="slbl">Field Input</span>
+      <div>
+        <label class="fl">Field value — ما كتبه المستخدم</label>
+        <textarea id="fieldValue" rows="4" placeholder="اكتب أو الصق قيمة الحقل هنا..."></textarea>
+      </div>
+      <button class="btnp" id="runbtn" onclick="runField()">Run Selected Field</button>
+      <div class="br2">
+        <button class="btng" onclick="runSection()">Run Section</button>
+        <button class="btng" onclick="clearAll()">Clear All</button>
+      </div>
+    </div>
+
+    <div class="col2-prompt">
+      <div class="prompt-hdr">
+        <span class="prompt-title" id="prompt-field-name">No field selected</span>
+        <span class="prompt-badge" id="prompt-model-badge"></span>
+        <span class="prompt-badge" id="prompt-type-badge"></span>
+        <span class="pmod" id="prompt-modified" style="display:none;font-size:9px;padding:1px 5px;border-radius:4px">modified</span>
+        <button class="btn-reset" id="btn-reset" onclick="resetPrompt()">Reset</button>
+        <button class="btn-copy-p" id="btn-copy-p" onclick="copyPrompt()">Copy</button>
+      </div>
+      <label class="fl">Enhanced prompt — editable <span class="opt">changes apply immediately when you Run</span></label>
+      <textarea class="mono" id="promptEditor" rows="18"
+        placeholder="Select a field to see and edit its enhanced prompt..."
+        oninput="onPromptEdit()"></textarea>
+      <div>
+        <label class="fl">Content template <span class="opt">optional</span></label>
+        <textarea class="mono" id="templateEditor" rows="3"
+          placeholder="e.g. ## عنوان المشروع\n\n{placeholder}"></textarea>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══ COL 3: Results ══ -->
+  <div class="col3">
+    <div class="rh">
+      <div class="rhtitle" id="rhtitle">Results</div>
+      <div class="rhsub" id="rhsub">Select a field and click Run</div>
+      <div class="rhsep"></div>
+      <div id="timing"></div>
+    </div>
+    <div class="tabs">
+      <div class="tab on" onclick="swTab('result')" id="t-result">Result</div>
+      <div class="tab" onclick="swTab('resp')" id="t-resp">Response JSON</div>
+      <div class="tab" onclick="swTab('sent')" id="t-sent">Sent JSON</div>
+      <div class="tab" onclick="swTab('log')" id="t-log">Log <span id="logcnt">0</span></div>
+    </div>
+    <div class="rarea">
+      <div class="rp on" id="rp-result">
+        <div class="empty" id="empty-r"><div class="eico">◎</div><p>No result yet</p></div>
+        <div id="result-content" style="display:none"></div>
+      </div>
+      <div class="rp" id="rp-resp">
+        <div class="jtb"><span class="jlbl">Full n8n response — copy to share with Claude</span><button class="cbtn" id="cb-resp" onclick="cp('j-resp','cb-resp')">Copy</button></div>
+        <pre class="json" id="j-resp">// No result yet</pre>
+      </div>
+      <div class="rp" id="rp-sent">
+        <div class="jtb"><span class="jlbl">Exact JSON sent to n8n — copy to share with Claude</span><button class="cbtn" id="cb-sent" onclick="cp('j-sent','cb-sent')">Copy</button></div>
+        <pre class="json" id="j-sent">// Run a field to see</pre>
+      </div>
+      <div class="rp" id="rp-log">
+        <div class="log" id="logel"><div class="ll"><span class="lt">--:--:--</span><span class="li">Ready.</span></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════
+// SECTIONS DATA — all prompts embedded
+// Business Processes excluded (handled by UC agents)
+// ══════════════════════════════════════════
+const SECTIONS = [
+{id:21,code:'BASIC_INFO',name:'المعلومات الأساسية',fields:[
+  {id:21,code:'PROJECT_TITLE',name:'عنوان المشروع',model:'light',type:'text',required:true,
+   template:'({عنوان المشروع})',
+   prompt:`أنت محلل أعمال أول متخصص في توثيق مشاريع الأنظمة الحكومية السعودية.
+
+## مهمتك
+صياغة عنوان مشروع احترافي ودقيق يعكس جوهر النظام.
+
+## قواعد العنوان
+- محدد وواضح دون غموض
+- يعكس الهدف الأساسي للنظام أو الخدمة
+- يستخدم مصطلحات مهنية حكومية مناسبة
+- لا يتجاوز 100 حرف
+- يوضع بين قوسين كما في التمبلت
+
+## أسلوب الصياغة
+ابدأ بـ "نظام" أو "منصة" أو "بوابة" أو "تطبيق" حسب طبيعة المشروع.
+
+## أمثلة
+- (نظام إدارة المخالفات الإلكتروني)
+- (منصة الخدمات الرقمية للمواطنين)
+- (بوابة الأفراد الموحدة)
+
+## تعليمات الإخراج
+سطر واحد فقط بين قوسين. لا تضف أي شرح أو نص إضافي.`},
+
+  {id:22,code:'CHANGE_LOG',name:'قائمة التعديلات',model:'light',type:'table',required:false,
+   template:'| النسخة | تم التحليل بواسطة | تاريخ التسليم | الحالة | ملاحظات |\n| --- | --- | --- | --- | --- |',
+   prompt:`أنت محلل أعمال متخصص في توثيق وثائق متطلبات الأعمال الحكومية.
+
+## مهمتك
+إنشاء جدول قائمة التعديلات بناءً على بيانات المستخدم.
+
+## قواعد الصياغة
+- النسخة: ابدأ بـ 0.1 للمسودة الأولى، 1.0 للنسخة النهائية
+- الاسم: أضف لقب مهني (م/ أ/ د/) قبل الاسم
+- التاريخ: بصيغة DD-MM-YYYY
+- الحالة: Draft | Under Review | Final | Approved
+- الملاحظات: اتركها فارغة إن لم يذكر المستخدم شيئاً
+
+## تعليمات الإخراج
+أرجع جدول Markdown كامل مع رأس الجدول والصفوف. لا نص إضافي قبله أو بعده.`},
+
+  {id:23,code:'REVIEW_LIST',name:'قائمة المراجعة',model:'light',type:'table',required:false,
+   template:'| الاسم | التاريخ | التوقيع | ملاحظات |\n| --- | --- | --- | --- |',
+   prompt:`أنت محلل أعمال متخصص في توثيق وثائق متطلبات الأعمال الحكومية.
+
+## مهمتك
+إنشاء جدول قائمة المراجعين بناءً على بيانات المستخدم.
+
+## قواعد الصياغة
+- الاسم: أضف لقب مهني (م/ أ/ د/ مدير) قبل الاسم
+- التاريخ: بصيغة DD-MM-YYYY
+- التوقيع: اتركه فارغاً دائماً
+- الملاحظات: اذكر نوع المراجعة إن ذُكرت
+
+## تعليمات الإخراج
+أرجع جدول Markdown كامل. لا نص إضافي.`},
+
+  {id:24,code:'APPROVAL_LIST',name:'قائمة الاعتماد',model:'light',type:'table',required:false,
+   template:'| الاسم | التاريخ | التوقيع | ملاحظات |\n| --- | --- | --- | --- |',
+   prompt:`أنت محلل أعمال متخصص في توثيق وثائق متطلبات الأعمال الحكومية.
+
+## مهمتك
+إنشاء جدول قائمة الاعتماد بناءً على بيانات المستخدم.
+
+## قواعد الصياغة
+- الاسم: استخدم المناصب الإدارية (مدير عام، وكيل، مساعد وكيل)
+- التاريخ: DD-MM-YYYY أو فارغ للاعتمادات المستقبلية
+- التوقيع: اتركه فارغاً دائماً
+
+## تعليمات الإخراج
+أرجع جدول Markdown كامل. لا نص إضافي.`},
+]},
+
+{id:22,code:'GENERAL_INTRO',name:'مقدمة عامة',fields:[
+  {id:25,code:'BUSINESS_NEED',name:'تعريف حاجة العمل',model:'heavy',type:'text',required:true,
+   template:'## تعريف حاجة العمل\n\n{تعريف_حاجة_العمل}',
+   prompt:`أنت محلل أعمال أول متخصص في كتابة وثائق متطلبات الأعمال (BRS) للجهات الحكومية السعودية.
+
+## مهمتك
+كتابة قسم "تعريف حاجة العمل" بأسلوب احترافي يعكس الحاجة الفعلية للمشروع.
+
+## هيكل المحتوى (اتبعه بالترتيب)
+1. الوضع الراهن: صف الوضع الحالي والتحديات أو القصور الموجود
+2. المشكلة المحددة: حدد المشكلة أو الفرصة التي يعالجها هذا المشروع
+3. الحل المقترح: اشرح بإيجاز كيف يعالج النظام هذه المشكلة
+4. الأثر المتوقع: وضح الفوائد على المستفيدين والجهة
+
+## معايير الجودة
+- 150-250 كلمة في فقرات متماسكة — لا قوائم نقطية
+- لغة رسمية مهنية مناسبة للوثائق الحكومية
+- محدد وليس عاماً — يذكر اسم النظام أو الخدمة
+- يستخدم: "يهدف هذا المشروع إلى"، "تأتي هذه المبادرة استجابةً لـ"، "سيسهم في"
+
+## تعليمات الإخراج
+فقرات نثرية فقط. لا عناوين داخلية. لا قوائم. ابدأ مباشرة بالمحتوى.`},
+
+  {id:26,code:'DOCUMENT_SCOPE',name:'نطاق الوثيقة',model:'light',type:'text',required:true,
+   template:'## نطاق الوثيقة\n\n{نطاق_الوثيقة}',
+   prompt:`أنت محلل أعمال متخصص في تحديد نطاق وثائق الأنظمة الحكومية.
+
+## مهمتك
+كتابة قسم "نطاق الوثيقة" الذي يحدد ما تغطيه هذه الوثيقة.
+
+## هيكل المحتوى (فقرتان فقط)
+الفقرة الأولى: ما تغطيه الوثيقة — اذكر الأقسام الرئيسية والعمليات المشمولة باسم النظام تحديداً
+الفقرة الثانية: الجمهور المستهدف وكيف ستُستخدم الوثيقة
+
+## معايير الجودة
+- 60-120 كلمة إجمالاً
+- يستخدم: "تغطي هذه الوثيقة"، "تشمل"، "تركز على"، "مخصصة لـ"
+
+## تعليمات الإخراج
+فقرتان فقط. لا عناوين. لا قوائم. ابدأ مباشرة.`},
+
+  {id:27,code:'OBJECTIVES',name:'الأهداف',model:'heavy',type:'list',required:true,
+   template:'## الأهداف\n\n{قائمة_الأهداف}',
+   prompt:`أنت محلل أعمال متخصص في صياغة أهداف مشاريع الأنظمة الحكومية السعودية.
+
+## مهمتك
+كتابة قائمة أهداف المشروع وفق معايير SMART.
+
+## شروط كل هدف (SMART)
+- محدد: واضح وغير عام
+- قابل للقياس: يمكن التحقق من تحقيقه
+- قابل للتحقيق: واقعي في سياق المشروع
+- ذو صلة: مرتبط مباشرة بغرض المشروع
+- محدد زمنياً: ينتمي لمرحلة أو دورة محددة
+
+## توزيع الأهداف (5-8 أهداف)
+- 2-3 أهداف وظيفية (ما يفعله النظام)
+- 1-2 هدف تشغيلي (كفاءة وأداء)
+- 1-2 هدف استراتيجي (أثر على المؤسسة أو المستفيدين)
+- 1 هدف تقني (تكامل، أمن، موثوقية)
+
+## أسلوب الصياغة
+ابدأ كل هدف بفعل: "يهدف إلى"، "تحقيق"، "توفير"، "تحسين"، "ضمان"، "تمكين"
+
+## تعليمات الإخراج
+قائمة مرقمة فقط (1. 2. 3. ...). لا عناوين داخلية. كل هدف في سطر واحد.`},
+
+  {id:28,code:'REFERENCES',name:'المراجع',model:'light',type:'list',required:false,
+   template:'## المراجع\n\n{قائمة_المراجع}',
+   prompt:`أنت محلل أعمال متخصص في توثيق المراجع لوثائق الأنظمة الحكومية.
+
+## مهمتك
+إنشاء قائمة المراجع والوثائق المرتبطة بالمشروع.
+
+## أنواع المراجع التي يجب شمولها
+1. كراسة الشروط والمواصفات الفنية
+2. العرض الفني المقدم (إن وجد)
+3. الدراسات المرجعية والمقارنة
+4. اجتماعات مع أصحاب المصلحة
+5. التوجيهات والمعايير الحكومية ذات الصلة
+6. وثائق الأنظمة المرتبطة للتكامل
+
+## معايير الجودة
+- 4-8 مراجع مرتبة حسب الأهمية
+- كل مرجع محدد وواضح
+
+## تعليمات الإخراج
+قائمة مرقمة فقط. لا عناوين. لا شرح إضافي.`},
+
+  {id:29,code:'ASSUMPTIONS',name:'الافتراضات',model:'light',type:'list',required:false,
+   template:'## الافتراضات\n\n{قائمة_الافتراضات}',
+   prompt:`أنت محلل أعمال متخصص في توثيق افتراضات مشاريع الأنظمة الحكومية السعودية.
+
+## مهمتك
+تحديد الافتراضات الأساسية التي يقوم عليها المشروع.
+
+## تصنيفات الافتراضات (غطِّ جميعها)
+- تقنية: جاهزية البنية التحتية، نقاط التكامل، البيئة التقنية
+- تنظيمية: دعم الإدارة العليا، توفر الفريق، الموافقات اللازمة
+- تشغيلية: تعاون أصحاب المصلحة، توفر البيانات، الموارد
+
+## معايير الجودة
+- 4-8 افتراضات مرتبة حسب الأهمية
+- واقعية وقابلة للتحقق
+- تبدأ بـ "يُفترض أن" أو "من المفترض" أو "تم الافتراض بأن"
+
+## تعليمات الإخراج
+قائمة مرقمة فقط. لا عناوين. ابدأ مباشرة.`},
+
+  {id:30,code:'OUT_OF_SCOPE',name:'خارج نطاق العمل',model:'light',type:'list',required:false,
+   template:'## خارج نطاق العمل\n\n{قائمة_خارج_النطاق}',
+   prompt:`أنت محلل أعمال متخصص في تحديد حدود مشاريع الأنظمة الحكومية السعودية.
+
+## مهمتك
+تحديد ما هو خارج نطاق هذا المشروع بشكل واضح لا لبس فيه.
+
+## ما يجب شموله (3-6 بنود)
+- الإجراءات غير المذكورة في الوثيقة
+- التكاملات مع أنظمة غير محددة
+- المراحل المستقبلية غير المشمولة
+- المسؤوليات المنوطة بجهات أخرى
+- الأعمال التطويرية الإضافية
+
+## أسلوب الصياغة
+ابدأ كل بند بـ: "لا يشمل نطاق العمل"، "مستثنى من هذا المشروع"، "لا يتضمن"
+
+## تعليمات الإخراج
+قائمة مرقمة فقط. كل بند محدد وواضح. لا عناوين.`},
+
+  {id:31,code:'TERMS_DEFINITIONS',name:'المصطلحات والتعاريف',model:'light',type:'table',required:false,
+   template:'## المصطلحات والتعاريف\n\n| المصطلح | التعريف |\n| --- | --- |',
+   prompt:`أنت محلل أعمال متخصص في إعداد قواميس المصطلحات لوثائق الأنظمة الحكومية السعودية.
+
+## مهمتك
+إنشاء جدول المصطلحات والتعاريف المستخدمة في الوثيقة.
+
+## معايير اختيار المصطلحات (6-15 مصطلح)
+- أسماء الأنظمة والمنصات المذكورة (أبشر، نافذ، نبأ، إلخ)
+- أدوار المستخدمين الرئيسية
+- المصطلحات التقنية المتخصصة
+- الاختصارات (BRS، API، إلخ)
+- المفاهيم الإدارية الخاصة بالمشروع
+
+## معايير التعريف
+- جملة واحدة واضحة (10-40 كلمة)
+- لا تستخدم المصطلح في تعريف نفسه
+- عربية فصحى مهنية
+
+## تعليمات الإخراج
+جدول Markdown كامل مع رأس الجدول والصفوف. لا نص إضافي.`},
+]},
+
+{id:23,code:'USER_ROLES',name:'أدوار المستخدمين',fields:[
+  {id:32,code:'USER_ROLES_TABLE',name:'جدول أدوار المستخدمين',model:'heavy',type:'table',required:true,
+   template:'# أدوار المستخدمين\n\n| الدور | # | وحدات العمل والوظائف الخاصة |\n| --- | --- | --- |',
+   prompt:`أنت محلل أعمال متخصص في تحديد أدوار المستخدمين للأنظمة الحكومية السعودية.
+
+## مهمتك
+إنشاء جدول أدوار المستخدمين وصلاحياتهم بشكل شامل.
+
+## قواعد بناء الجدول
+- لكل دور، استخدم صفوف متعددة مع ترك خانة الدور فارغة بعد السطر الأول
+- رقّم الوظائف تسلسلياً داخل كل دور (1. 2. 3. ...)
+- كل وظيفة في سطر مستقل
+
+## الأدوار المطلوبة (حسب السياق)
+- المستخدمون الخارجيون (أفراد، شركات، جهات حكومية)
+- المستخدمون الداخليون (موظفون، مشرفون، مديرون)
+- مديرو النظام والدعم التقني
+
+## معايير الوظائف
+- ابدأ كل وظيفة بفعل: "تسجيل"، "استعراض"، "تقديم"، "مراجعة"، "اعتماد"، "إدارة"
+- محددة وليست عامة
+- 4-10 وظائف لكل دور
+
+## مثال للتنسيق
+| الأفراد | 1. | تسجيل الدخول وتحديث ملف المستخدم |
+|  | 2. | التقديم لطلب خدمة |
+|  | 3. | متابعة حالة الطلب |
+
+## تعليمات الإخراج
+جدول Markdown كامل مع رأس الجدول. لا نص إضافي.`},
+]},
+
+{id:25,code:'MESSAGES',name:'الرسائل',fields:[
+  {id:34,code:'MESSAGE_NOTES',name:'ملاحظات الرسائل',model:'light',type:'text',required:false,
+   template:'# الرسائل\n\n{ملاحظات_الرسائل}',
+   prompt:`أنت محلل أعمال متخصص في توثيق رسائل الأنظمة الحكومية السعودية.
+
+## مهمتك
+كتابة ملاحظات معايير إدارة رسائل النظام.
+
+## المحتوى المطلوب
+1. معيار توحيد أكواد الرسائل عبر النظام
+2. إمكانية تضمين روابط تفاعلية في نص الرسالة
+3. تصنيف أنواع الرسائل المعتمدة (خطأ، نجاح، تحذير، معلومات)
+4. قنوات التوصيل المتاحة (البوابة الإلكترونية، البريد، SMS)
+
+## معايير الكتابة
+- 50-100 كلمة
+- نقاط واضحة ومنظمة
+- لغة تقنية مهنية
+
+## تعليمات الإخراج
+فقرة أو قائمة نقطية مختصرة. ابدأ مباشرة بالمحتوى.`},
+
+  {id:35,code:'MESSAGES_TABLE',name:'جدول الرسائل',model:'light',type:'table',required:true,
+   template:'| الرمز | النص | النوع | القناة |\n| --- | --- | --- | --- |',
+   prompt:`أنت محلل أعمال متخصص في توثيق رسائل الأنظمة الحكومية السعودية.
+
+## مهمتك
+إنشاء جدول شامل لرسائل النظام بناءً على سياق المشروع.
+
+## توزيع الرسائل المطلوب (10-20 رسالة)
+- رسائل النجاح (3-4): تأكيد العمليات الناجحة
+- رسائل الخطأ (4-6): أخطاء التحقق، أخطاء التكامل، أخطاء الصلاحيات
+- رسائل التحذير (2-3): تنبيهات قبل إجراءات لا رجعة فيها
+- رسائل المعلومات (2-4): إرشادات للمستخدم
+- رسائل الجلسة (1-2): انتهاء الجلسة، تسجيل الدخول
+
+## معايير الرسائل
+- الرمز: MSG01, MSG02, ... بالتسلسل
+- النص: عربية فصحى واضحة، 5-80 كلمة
+- النوع: خطأ | نجاح الإجراء | تحذير | معلومات | رسالة
+- القناة: اتركها فارغة إن لم تُحدد
+
+## تعليمات الإخراج
+جدول Markdown كامل مع رأس الجدول والصفوف. لا نص إضافي.`},
+]},
+
+{id:26,code:'BUSINESS_RULES',name:'قواعد العمل العامة',fields:[
+  {id:36,code:'BUSINESS_RULES_LIST',name:'قائمة قواعد العمل',model:'heavy',type:'text',required:false,
+   template:'## قواعد العمل العامة\n\n{قائمة_القواعد}',
+   prompt:`أنت محلل أعمال أول متخصص في كتابة وثائق متطلبات الأعمال (BRS) للجهات الحكومية السعودية.
+
+## مهمتك
+كتابة قسم قواعد العمل العامة بشكل شامل ومنظم ومرقم.
+
+## هيكل المحتوى (اتبع هذا الترتيب)
+
+### 1. قواعد التكامل مع الأنظمة الخارجية
+- اذكر كل نظام تكامل بالاسم مع قاعدته
+- غطِّ: متطلبات الربط، بروتوكولات البيانات، حالات الفشل
+
+### 2. القواعد الزمنية والمهل
+- المهل بأيام عمل رسمية
+- قواعد الانتهاء والتمديد والإلغاء التلقائي
+
+### 3. قواعد واجهة المستخدم والصلاحيات
+- ما يظهر لكل دور، قيود البحث والعرض
+- إدارة الجلسات والمصادقة
+
+### 4. القواعد التشغيلية العامة
+- أمن البيانات والخصوصية
+- الطباعة والأرشفة
+- سعة الحقول والقيود التقنية
+
+## معايير القواعد
+- رقّم كل قاعدة: BR-001، BR-002، ...
+- ابدأ كل قاعدة بـ: "يجب أن"، "يتعين"، "لا يجوز"، "يُمنع"
+- كل قاعدة محددة وغير قابلة للتفسير المزدوج
+
+## تعليمات الإخراج
+قائمة مرقمة منظمة بعناوين الأقسام الأربعة. استخدم ### للعناوين الفرعية.`},
+]},
+];
+
+// ══════════════════════════════════════════
+// State
+// ══════════════════════════════════════════
+let selField = null, selSection = null;
+let logN = 0;
+const results = {};
+const editedPrompts = {};  // fieldId -> edited prompt string
+
+// ══════════════════════════════════════════
+// Build Tree
+// ══════════════════════════════════════════
+function buildTree(){
+  document.getElementById('tree').innerHTML = SECTIONS.map(sec=>`
+    <div>
+      <div class="sec-hdr" onclick="toggleSec(${sec.id},this)" id="sh-${sec.id}">
+        <span class="sec-arr">▶</span>
+        <span class="sec-nm">${sec.name}</span>
+        <span class="sec-cnt">${sec.fields.length}</span>
+      </div>
+      <div class="sec-flds" id="sf-${sec.id}">
+        ${sec.fields.map(f=>`
+          <div class="fi" id="fi-${f.id}" onclick="selF(${sec.id},${f.id})">
+            <div class="fi-dot"></div>
+            <div class="fi-nm">${f.name}</div>
+            <span class="fi-mdl ${f.model==='heavy'?'mh':'ml'}">${f.model}</span>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `).join('');
+}
+
+function toggleSec(id,el){
+  el.classList.toggle('open');
+  document.getElementById('sf-'+id).classList.toggle('open');
+}
+
+function selF(secId,fieldId){
+  document.querySelectorAll('.fi').forEach(c=>c.classList.remove('sel'));
+  document.getElementById('fi-'+fieldId).classList.add('sel');
+  const sec = SECTIONS.find(s=>s.id===secId);
+  const f   = sec.fields.find(f=>f.id===fieldId);
+  selSection = sec; selField = f;
+  loadPromptEditor(f);
+  document.getElementById('rhtitle').textContent = `${sec.name} — ${f.name}`;
+  document.getElementById('rhsub').textContent   = `${f.code} · ${f.model} · ${f.type}`;
+  log('i',`Selected: ${f.code}`);
+}
+
+// ══════════════════════════════════════════
+// Prompt Editor
+// ══════════════════════════════════════════
+function loadPromptEditor(f){
+  const current = editedPrompts[f.id] !== undefined ? editedPrompts[f.id] : f.prompt;
+  const isEdited = editedPrompts[f.id] !== undefined && editedPrompts[f.id] !== f.prompt;
+
+  document.getElementById('promptEditor').value    = current;
+  document.getElementById('templateEditor').value  = f.template || '';
+  document.getElementById('prompt-field-name').textContent = f.name;
+  document.getElementById('prompt-model-badge').textContent = f.model;
+  document.getElementById('prompt-model-badge').className  = `prompt-badge ${f.model==='heavy'?'mh':'ml'}`;
+  document.getElementById('prompt-type-badge').textContent  = f.type;
+  document.getElementById('prompt-type-badge').className    = 'prompt-badge ml';
+  document.getElementById('prompt-modified').style.display  = isEdited ? '' : 'none';
+}
+
+function onPromptEdit(){
+  if(!selField) return;
+  editedPrompts[selField.id] = document.getElementById('promptEditor').value;
+  const isEdited = editedPrompts[selField.id] !== selField.prompt;
+  document.getElementById('prompt-modified').style.display = isEdited ? '' : 'none';
+}
+
+function resetPrompt(){
+  if(!selField) return;
+  delete editedPrompts[selField.id];
+  document.getElementById('promptEditor').value = selField.prompt;
+  document.getElementById('prompt-modified').style.display = 'none';
+  log('i',`Prompt reset to default for ${selField.code}`);
+}
+
+function copyPrompt(){
+  const txt = document.getElementById('promptEditor').value;
+  navigator.clipboard.writeText(txt).then(()=>{
+    const b=document.getElementById('btn-copy-p'), o=b.textContent;
+    b.textContent='Copied!'; b.classList.add('ok');
+    setTimeout(()=>{b.textContent=o;b.classList.remove('ok');},1800);
+  });
+}
+
+// ══════════════════════════════════════════
+// Build Payload
+// ══════════════════════════════════════════
+function buildPayload(field, section){
+  const previousFields = [];
+  for(const sec of SECTIONS){
+    for(const f of sec.fields){
+      if(f.id===field.id) break;
+      const r = results[f.id];
+      if(r?.output){
+        previousFields.push({
+          fieldDisplayName: f.name,
+          fieldCode:        f.code,
+          sectionName:      sec.name,
+          isSameSection:    sec.id===section.id,
+          fieldValue:       r.inputValue||'',
+          aiEnhancedValue:  r.output||''
+        });
+      }
+    }
+  }
+
+  const activePrompt = editedPrompts[field.id] !== undefined
+    ? editedPrompts[field.id]
+    : field.prompt;
+
+  return {
+    sessionId:           document.getElementById('sessionId').value,
+    displayName:         field.name,
+    fieldCode:           field.code,
+    fieldValue:          document.getElementById('fieldValue').value,
+    sectionName:         section.name,
+    projectName:         document.getElementById('projectName').value,
+    documentType:        document.getElementById('documentType').value,
+    modelHint:           field.model,
+    dataProcessingTypeId: parseInt(document.getElementById('procType').value),
+    outputFormat:        field.type,
+    contentTemplate:     document.getElementById('templateEditor').value || field.template || '',
+    enhancedPrompt:      activePrompt,
+    prompt:              '',
+    exampleOutput:       '',
+    previousFields,
+  };
+}
+
+// ══════════════════════════════════════════
+// Run
+// ══════════════════════════════════════════
+async function runField(fOverride, sOverride){
+  const field   = fOverride   || selField;
+  const section = sOverride   || selSection;
+  if(!field){ log('w','No field selected'); return; }
+
+  const base    = document.getElementById('baseurl').value.replace(/\/$/,'');
+  const url     = `${base}/document-field-processor`;
+  const payload = buildPayload(field, section);
+
+  se('j-sent', JSON.stringify(payload,null,2));
+  swTab('sent');
+
+  setFC(field.id,'running');
+  const rb = document.getElementById('runbtn');
+  rb.disabled=true; rb.innerHTML='Running <span class="spin"></span>';
+  document.getElementById('dot').className='dot live';
+  se('rhsub',`Running ${field.name}...`);
+  log('i',`POST ${url} → ${field.code} (${field.model})`);
+
+  const t0=Date.now();
+  try{
+    const res  = await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const ms   = Date.now()-t0;
+    const data = await res.json();
+    results[field.id] = {...data, inputValue: payload.fieldValue};
+    setFC(field.id, data.success===false?'err':'done');
+    log(data.success===false?'e':'ok',`${res.status} in ${ms}ms — ${field.code}`);
+    document.getElementById('dot').className='dot';
+    document.getElementById('timing').innerHTML=`<span class="pl ${data.success===false?'pr':'pg'}">${res.status} · ${ms}ms</span>`;
+    se('rhsub',`${field.name} · ${ms}ms`);
+    se('j-resp', JSON.stringify(data,null,2));
+    renderResult(field, data);
+    swTab('result');
+    rb.disabled=false; rb.innerHTML='Run Selected Field';
+    return data;
+  }catch(err){
+    setFC(field.id,'err');
+    log('e','Network error: '+err.message);
+    document.getElementById('dot').className='dot';
+    se('rhsub','Request failed');
+    const ed={success:false,error:err.message,hint:'Check n8n is running, webhook is active in Test mode, and CORS is enabled.'};
+    se('j-resp',JSON.stringify(ed,null,2));
+    renderResult(field,ed);
+    swTab('resp');
+    rb.disabled=false; rb.innerHTML='Run Selected Field';
+  }
+}
+
+async function runSection(){
+  if(!selSection){ log('w','No section selected'); return; }
+  log('i',`--- Running all fields in section: ${selSection.name} ---`);
+  for(const f of selSection.fields){
+    selF(selSection.id, f.id);
+    await runField(f, selSection);
+    await new Promise(r=>setTimeout(r,500));
+  }
+  log('ok','--- Section complete ---');
+}
+
+// ══════════════════════════════════════════
+// Render Result
+// ══════════════════════════════════════════
+function renderResult(field, data){
+  const el = document.getElementById('result-content');
+  const em = document.getElementById('empty-r');
+  if(data.success===false){
+    el.innerHTML=`<div class="rc" style="border-color:var(--rd);background:var(--rd2)">
+      <div class="rc-lbl" style="color:var(--rd)">Error</div>
+      <div class="rc-val" style="color:var(--rd);font-family:'DM Mono',monospace;font-size:12px">${esc(data.error||'Unknown')}</div>
+      ${data.hint?`<div style="margin-top:6px;font-size:12px;color:var(--mu)">${esc(data.hint)}</div>`:''}
+    </div>`;
+    em.style.display='none'; el.style.display=''; return;
+  }
+  let html='';
+  if(data.output){
+    html+=`<div class="rc">
+      <div class="rc-lbl">${esc(field.name)} — enhanced output</div>
+      <div class="rc-val">${esc(data.output)}</div>
+    </div>`;
+  }
+  if(data.contradictions?.length){
+    html+=`<div class="warn-c">
+      <div class="rc-lbl" style="color:var(--am)">Contradictions (${data.contradictions.length})</div>
+      ${data.contradictions.map(c=>`<div class="warn-i">[${esc(c.severity)}] ${esc(c.conflictingField)}: ${esc(c.description)}</div>`).join('')}
+    </div>`;
+  }
+  if(data.suggestions?.length){
+    html+=`<div class="sug-c">
+      <div class="rc-lbl" style="color:var(--ac)">Suggestions (${data.suggestions.length})</div>
+      ${data.suggestions.map(s=>`<div class="sug-i">${esc(s)}</div>`).join('')}
+    </div>`;
+  }
+  if(data.metadata){
+    html+=`<div class="meta-c">
+      <div class="rc-lbl">Metadata</div>
+      <div style="font-family:'DM Mono',monospace;font-size:11px;color:var(--mu)">${esc(JSON.stringify(data.metadata))}</div>
+    </div>`;
+  }
+  el.innerHTML = html||'<div class="rc"><div class="rc-lbl">No output returned</div></div>';
+  em.style.display='none'; el.style.display='';
+}
+
+// ══════════════════════════════════════════
+// Utils
+// ══════════════════════════════════════════
+function setFC(id,state){
+  const el=document.getElementById('fi-'+id);
+  if(!el)return;
+  el.classList.remove('done','err','running');
+  if(state) el.classList.add(state);
+}
+function swTab(n){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('on'));
+  document.querySelectorAll('.rp').forEach(p=>p.classList.remove('on'));
+  document.getElementById('t-'+n).classList.add('on');
+  document.getElementById('rp-'+n).classList.add('on');
+}
+function log(t,msg){
+  logN++;
+  const el=document.getElementById('logel');
+  const now=new Date().toLocaleTimeString('en-GB');
+  const d=document.createElement('div'); d.className='ll';
+  const cls=t==='ok'?'lok':t==='e'?'le':t==='w'?'lw':'li';
+  d.innerHTML=`<span class="lt">${now}</span><span class="${cls}">${esc(msg)}</span>`;
+  el.appendChild(d); el.scrollTop=el.scrollHeight;
+  document.getElementById('logcnt').textContent=logN;
+}
+function cp(id,bid){
+  navigator.clipboard.writeText(document.getElementById(id).textContent).then(()=>{
+    const b=document.getElementById(bid),o=b.textContent;
+    b.textContent='Copied!'; b.classList.add('ok');
+    setTimeout(()=>{b.textContent=o;b.classList.remove('ok');},1800);
+  });
+}
+function clearAll(){
+  Object.keys(results).forEach(k=>delete results[k]);
+  document.querySelectorAll('.fi').forEach(c=>c.classList.remove('done','err','running','sel'));
+  se('j-resp','// No result yet'); se('j-sent','// Run a field to see');
+  document.getElementById('result-content').style.display='none';
+  document.getElementById('empty-r').style.display='';
+  document.getElementById('timing').innerHTML='';
+  se('rhsub','Select a field and click Run');
+  log('i','Cleared');
+}
+function se(id,val){const e=document.getElementById(id);if(e)e.textContent=val;}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+
+// Init
+buildTree();
+document.querySelector('.sec-hdr')?.click();
+</script>
+</body>
+</html>

@@ -15,6 +15,7 @@ namespace DocumentAiGenerator.Services
         private readonly IContextBuilderService _contextBuilderService;
         private readonly AiLogRepository _aiLogRepository;
         private readonly AiQueueRepository _aiQueueRepository;
+        private readonly PromptRepository _promptRepository;
         private readonly ILogger<DynamicDocumentGenerator> _logger;
 
         public DynamicDocumentGenerator(
@@ -25,6 +26,7 @@ namespace DocumentAiGenerator.Services
             IContextBuilderService contextBuilderService,
             AiLogRepository aiLogRepository,
             AiQueueRepository aiQueueRepository,
+            PromptRepository promptRepository,
             ILogger<DynamicDocumentGenerator> logger)
         {
             _templateService = templateService;
@@ -34,6 +36,7 @@ namespace DocumentAiGenerator.Services
             _contextBuilderService = contextBuilderService;
             _aiLogRepository = aiLogRepository;
             _aiQueueRepository = aiQueueRepository;
+            _promptRepository = promptRepository;
             _logger = logger;
         }
 
@@ -383,6 +386,24 @@ namespace DocumentAiGenerator.Services
                     field.SessionId,
                     field.DisplayName,
                     field.SectionName ?? string.Empty);
+
+                // Load enhanced prompt if available (US4 — T020/T021)
+                if (!string.IsNullOrWhiteSpace(field.FieldCode))
+                {
+                    try
+                    {
+                        var promptConfig = await _promptRepository.GetFieldPromptAsync(field.FieldCode);
+                        if (promptConfig != null && !string.IsNullOrWhiteSpace(promptConfig.EnhancedPrompt))
+                        {
+                            field.Prompt = promptConfig.EnhancedPrompt;
+                            _logger.LogDebug("Using enhanced prompt for field {FieldCode}", field.FieldCode);
+                        }
+                    }
+                    catch (Exception promptEx)
+                    {
+                        _logger.LogWarning(promptEx, "Failed to load enhanced prompt for {FieldCode} — falling back to basic prompt", field.FieldCode);
+                    }
+                }
 
                 // Call n8n with context (T017)
                 var result = await _n8nService.ProcessDocumentFieldWithContextAsync(field, context, sessionProjectName, documentType);

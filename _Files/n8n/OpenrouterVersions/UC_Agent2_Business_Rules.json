@@ -1,0 +1,72 @@
+{
+  "name": "UC: Business Rules",
+  "nodes": [
+    {
+      "parameters": { "httpMethod": "POST", "path": "uc-business-rules", "responseMode": "responseNode", "options": {} },
+      "id": "uc2-wh", "name": "Webhook",
+      "type": "n8n-nodes-base.webhook", "typeVersion": 2.1,
+      "position": [0, 0], "webhookId": "uc-business-rules-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\nconst mainData = body.mainData || null;\n\n// Priority: 1) mainData.ucType  2) body.ucType  3) auto-detect from title only\nlet ucType = '';\nif (mainData && mainData.ucType && mainData.ucType.trim()) {\n  ucType = mainData.ucType.trim();\n} else if (body.ucType && body.ucType.trim()) {\n  ucType = body.ucType.trim();\n} else {\n  const title = (body.ucTitle || '').toLowerCase();\n  const actionKw      = ['إلغاء','رفض','موافقة','اعتماد','إغلاق','cancel','reject','approve','close'];\n  const integrationKw = ['استعلام تلقائي','ربط تلقائي','تكامل تلقائي','api call','webhook','batch'];\n  const isAction      = actionKw.some(k => title.includes(k));\n  const isIntegration = integrationKw.some(k => title.includes(k));\n  ucType = isIntegration ? 'integration' : isAction ? 'action-only' : 'screen';\n}\n\nconst ucRole = (mainData && mainData.role) || (body.ucRole || '').trim() || 'المستخدم';\nconst ruleCount = ucType === 'action-only' ? '4-7 قواعد' : ucType === 'integration' ? '8-15 قاعدة' : '7-12 قاعدة';\n\n// ── mainData summary (Agent 1 output) ── compact, skip empty fields\nconst mainDataSummary = mainData\n  ? [\n      mainData.description      ? `الوصف: ${mainData.description}` : '',\n      mainData.inputs           ? `المدخلات: ${mainData.inputs}` : '',\n      mainData.integrationPoints? `نقاط التكامل: ${mainData.integrationPoints}` : ''\n    ].filter(Boolean).join('\\n')\n  : '(لم يتم تقديم بيانات من المرحلة الأولى)';\n\n// ── Slim screen fields summary (Agent 3 output) — titles + mandatory only, no codes/notes ──\nconst screenFields = body.screenFields || [];\nconst screenFieldsSummary = screenFields.length > 0\n  ? screenFields\n      .filter(f => f.type !== 'Button' && f.type !== 'Label')\n      .map(f => {\n        const m = f.mandatoryType === 'Conditional' ? 'شرطي'\n                : f.isMandatory ? 'إلزامي' : 'اختياري';\n        return `- ${f.title} (${m})`;\n      })\n      .join('\\n')\n  : '(لم يتم تقديم حقول شاشة)';\n\n// ── User-provided seed rules (optional) ──\nconst ucRules = body.ucRules || [];\nconst ucRulesSummary = ucRules.length > 0\n  ? 'القواعد المقدمة من المستخدم (أكملها وحسّنها ولا تكررها):\\n' +\n    ucRules.map(r => `- ${r}`).join('\\n')\n  : '(لم يقدم المستخدم قواعد مسبقة)';\n\nreturn {\n  systemName:          body.systemName    || 'غير محدد',\n  ucTitle:             body.ucTitle       || '',\n  ucDescription:       body.ucDescription || '',\n  ucRole,\n  ucType,\n  ruleCount,\n  mainDataSummary,\n  screenFieldsSummary,\n  ucRulesSummary\n};"
+      },
+      "id": "uc2-prep", "name": "Prepare Input",
+      "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [240, 0]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=قم بتوليد قواعد العمل لحالة الاستخدام: {{ $json.ucTitle }}",
+        "options": {
+          "systemMessage": "=أنت محلل أعمال متخصص في استخراج وصياغة قواعد العمل للأنظمة الحكومية السعودية.\nمهمتك: توليد قواعد العمل الخاصة بحالة استخدام محددة.\n\n## السياق\nاسم النظام: {{ $json.systemName }}\nعنوان حالة الاستخدام: {{ $json.ucTitle }}\nوصف حالة الاستخدام: {{ $json.ucDescription }}\nالجهة أو المستخدم المسؤول: {{ $json.ucRole }}\nنوع حالة الاستخدام: {{ $json.ucType }}\n\n## بيانات المرحلة الأولى\n{{ $json.mainDataSummary }}\n\n## حقول الشاشة المتاحة\n{{ $json.screenFieldsSummary }}\n\n## القواعد المقدمة من المستخدم\n{{ $json.ucRulesSummary }}\n\n## تعليمات الإثراء\n- إذا كانت حقول الشاشة متاحة: أنشئ قاعدة تحقق لكل حقل إلزامي باستخدام اسم الحقل بالضبط كما ورد\n- إذا كانت الحقول الشرطية متاحة: أنشئ قاعدة تغطي شرط الإلزامية لكل حقل شرطي\n- إذا كانت نقاط التكامل محددة: أضف قاعدة استثناء لكل نظام تكامل تصف ماذا يحدث عند فشله\n- إذا كانت قواعد المستخدم متاحة: أكملها وحسّنها صياغةً ولا تكررها\n- إذا لم تكن أي بيانات إضافية متاحة: استنبط القواعد من وصف حالة الاستخدام مباشرة\n\n## معايير قواعد العمل الإلزامية\nكل قاعدة يجب أن:\n- تبدأ بإحدى الكلمات: يجب | لا يجوز | في حالة | عند | يتم\n- تكون قابلة للتنفيذ برمجياً (يمكن ترجمتها إلى شرط if)\n- تكون فريدة ومحددة وغير مكررة\n\n## توزيع القواعد المطلوب\n1. التحقق من صحة البيانات — validation (2-3 قواعد): قاعدة لكل حقل إلزامي\n2. صلاحيات الوصول — access (1-2 قاعدة)\n3. شروط الإكمال — completion (2-3 قواعد)\n4. الاستثناءات والحالات الخاصة — exception (1-3 قواعد): قاعدة لكل نقطة تكامل\n5. الوقت والمهل — timing (0-2 قاعدة)\n\n## عدد القواعد المطلوب: {{ $json.ruleCount }}\n\n## قواعد تنسيق JSON إلزامية\n- لا تستخدم رمز • أو أي رمز قائمة داخل قيم JSON\n- لا تستخدم tab character أو أي control character داخل النصوص\n- افصل العناصر داخل النصوص بفاصلة عادية فقط\n- لا تضع أي نص قبل أو بعد JSON\n- لا تستخدم ```json أو ``` في ردك — أرجع JSON مباشرة بدون أي wrapper\n\n## تنسيق المخرج — JSON فقط\n{\n  \"businessRules\": [\n    { \"code\": \"BR-001\", \"category\": \"validation|access|completion|exception|timing\", \"text\": \"string\" }\n  ]\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1, "position": [480, 0],
+      "id": "uc2-agent", "name": "AI Agent", "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": { "model": "openai/gpt-4.1", "options": {} },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenRouter",
+      "typeVersion": 1, "position": [480, 192],
+      "id": "uc2-llm", "name": "OpenRouter Chat Model",
+      "credentials": { "openRouterApi": { "id": "fKwx8GCiuqDj7qVQ", "name": "OpenRouter account" } }
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json.output || $json.text || '{}';\nif (typeof raw === 'object') return { success: true, data: raw };\nraw = raw.replace(/\\\\n/g,'\\n').replace(/\\\\t/g,' ').replace(/\\\\r/g,'').replace(/\\\\\"/g,'\"');\nraw = raw.replace(/```json/gi,'').replace(/```/g,'').trim();\nraw = raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\ntry {\n  let parsed = JSON.parse(raw);\n  if (Array.isArray(parsed.businessRules)) {\n    parsed.businessRules = parsed.businessRules.map((r,i) => ({\n      code:     r.code     || `BR-${String(i+1).padStart(3,'0')}`,\n      category: r.category || 'validation',\n      text:     r.text     || ''\n    }));\n  }\n  return { success: true, data: parsed };\n} catch(e) {\n  const s = raw.indexOf('{'), e2 = raw.lastIndexOf('}');\n  if (s >= 0 && e2 > s) {\n    try {\n      let parsed = JSON.parse(raw.substring(s,e2+1));\n      if (Array.isArray(parsed.businessRules)) {\n        parsed.businessRules = parsed.businessRules.map((r,i) => ({\n          code:     r.code     || `BR-${String(i+1).padStart(3,'0')}`,\n          category: r.category || 'validation',\n          text:     r.text     || ''\n        }));\n      }\n      return { success: true, data: parsed };\n    } catch {}\n  }\n  return { success: false, error: e.message+' | '+raw.substring(0,300), data: null };\n}"
+      },
+      "id": "uc2-parser", "name": "Response Parser",
+      "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [720, 0]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}", "options": {} },
+      "id": "uc2-res", "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [960, 0]
+    },
+    {
+      "parameters": { "jsCode": "return { success: false, error: ($json.error?.message || $json.message || 'AI Agent failed'), data: null };" },
+      "id": "uc2-err", "name": "Error Handler",
+      "type": "n8n-nodes-base.code", "typeVersion": 2, "position": [720, 200]
+    },
+    {
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}", "options": { "responseCode": 200 } },
+      "id": "uc2-errres", "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook", "typeVersion": 1.1, "position": [960, 200]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook":               { "main": [[{ "node": "Prepare Input",   "type": "main", "index": 0 }]] },
+    "Prepare Input":         { "main": [[{ "node": "AI Agent",        "type": "main", "index": 0 }]] },
+    "AI Agent":              { "main": [[{ "node": "Response Parser", "type": "main", "index": 0 }],[{ "node": "Error Handler","type":"main","index":0 }]] },
+    "OpenRouter Chat Model": { "ai_languageModel": [[{ "node": "AI Agent", "type": "ai_languageModel", "index": 0 }]] },
+    "Response Parser":       { "main": [[{ "node": "Webhook Response","type": "main", "index": 0 }]] },
+    "Error Handler":         { "main": [[{ "node": "Error Response",  "type": "main", "index": 0 }]] }
+  },
+  "active": true,
+  "settings": { "executionOrder": "v1" },
+  "meta": { "instanceId": "e15a9b1431eb35095e874232848e786d69a49e0b93f8efbc687cc28f88249d92" },
+  "tags": []
+}

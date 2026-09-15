@@ -1,0 +1,324 @@
+@* Views/Admin/Prompts.cshtml - Prompt Management Tree View (US4 - T032) *@
+@{
+    ViewData["Title"] = "إدارة التعليمات";
+}
+
+@section Styles {
+    <link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.rtl.min.css" />
+    <style>
+        .prompt-tree { font-size: 0.9rem; }
+        .prompt-tree .list-group-item { cursor: pointer; transition: background 0.15s; }
+        .prompt-tree .list-group-item:hover { background: #f8f9fa; }
+        .prompt-tree .list-group-item.active { background: var(--bs-primary); color: #fff; }
+        .prompt-editor textarea { min-height: 200px; font-family: 'Cairo', Tahoma, sans-serif; }
+        .badge-model { font-size: 0.75rem; }
+        .field-card { border-right: 4px solid var(--bs-primary); }
+        .field-card.no-prompt { border-right-color: var(--bs-secondary); opacity: 0.7; }
+        .save-indicator { display: none; }
+        .save-indicator.show { display: inline-block; }
+    </style>
+}
+
+<div class="container-fluid py-4" dir="rtl">
+    <!-- Header -->
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <div>
+            <h3 class="mb-1"><i class="fas fa-robot me-2"></i>إدارة تعليمات الذكاء الاصطناعي</h3>
+            <p class="text-muted mb-0">عرض وتعديل التعليمات المحسّنة (Enhanced Prompts) لكل حقل في القالب</p>
+        </div>
+        <a href="/Chat" class="btn btn-outline-secondary">
+            <i class="fas fa-arrow-right me-1"></i>العودة للمحرر
+        </a>
+    </div>
+
+    <div class="row">
+        <!-- Left: Field Tree -->
+        <div class="col-md-4 col-lg-3">
+            <div class="card">
+                <div class="card-header bg-light">
+                    <div class="input-group input-group-sm">
+                        <span class="input-group-text"><i class="fas fa-search"></i></span>
+                        <input type="text" class="form-control" id="fieldSearch" placeholder="بحث في الحقول..." />
+                    </div>
+                </div>
+                <div class="card-body p-0">
+                    <div id="fieldTreeLoading" class="text-center py-4">
+                        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+                        <p class="text-muted small mt-2">جاري تحميل الحقول...</p>
+                    </div>
+                    <div class="prompt-tree list-group list-group-flush" id="fieldTree" style="max-height: 70vh; overflow-y: auto;">
+                    </div>
+                </div>
+                <div class="card-footer bg-light">
+                    <small class="text-muted" id="fieldCount">0 حقل</small>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Prompt Editor -->
+        <div class="col-md-8 col-lg-9">
+            <!-- Empty state -->
+            <div id="editorEmpty" class="card">
+                <div class="card-body text-center py-5">
+                    <i class="fas fa-hand-pointer fa-3x text-muted mb-3"></i>
+                    <h5 class="text-muted">اختر حقلاً من القائمة لعرض أو تعديل تعليماته</h5>
+                </div>
+            </div>
+
+            <!-- Editor -->
+            <div id="editorPanel" class="card d-none">
+                <div class="card-header d-flex justify-content-between align-items-center">
+                    <div>
+                        <h5 class="mb-0" id="editorFieldName"></h5>
+                        <small class="text-muted" id="editorFieldCode"></small>
+                    </div>
+                    <div>
+                        <span class="save-indicator text-success me-2" id="saveIndicator">
+                            <i class="fas fa-check-circle"></i> تم الحفظ
+                        </span>
+                        <button class="btn btn-primary btn-sm" id="btnSavePrompt">
+                            <i class="fas fa-save me-1"></i>حفظ التعديلات
+                        </button>
+                    </div>
+                </div>
+                <div class="card-body prompt-editor">
+                    <!-- Original Prompt (read-only) -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">
+                            <i class="fas fa-file-alt me-1"></i>التعليمات الأصلية
+                        </label>
+                        <textarea class="form-control bg-light" id="originalPrompt" rows="3" readonly></textarea>
+                    </div>
+
+                    <!-- Enhanced Prompt -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">
+                            <i class="fas fa-magic me-1 text-primary"></i>التعليمات المحسّنة (Enhanced Prompt)
+                        </label>
+                        <textarea class="form-control" id="enhancedPrompt" rows="8"
+                                  placeholder="أدخل التعليمات المحسّنة للذكاء الاصطناعي..."></textarea>
+                        <div class="form-text">هذه التعليمات تُرسل للذكاء الاصطناعي عند تحسين هذا الحقل</div>
+                    </div>
+
+                    <div class="row">
+                        <!-- Model Hint -->
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-microchip me-1"></i>نوع النموذج
+                            </label>
+                            <select class="form-select" id="modelHint">
+                                <option value="light">خفيف (Light) - نصوص بسيطة</option>
+                                <option value="heavy">متقدم (Heavy) - محتوى معقد</option>
+                            </select>
+                        </div>
+
+                        <!-- Output Format -->
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-align-left me-1"></i>تنسيق المخرجات
+                            </label>
+                            <select class="form-select" id="outputFormat">
+                                <option value="text">نص</option>
+                                <option value="list">قائمة</option>
+                                <option value="table">جدول</option>
+                                <option value="mermaid">مخطط Mermaid</option>
+                                <option value="json">JSON</option>
+                            </select>
+                        </div>
+
+                        <!-- Validation Rules -->
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label fw-bold">
+                                <i class="fas fa-check-circle me-1"></i>قواعد التحقق
+                            </label>
+                            <input type="text" class="form-control" id="validationRules"
+                                   placeholder='{"minLength": 100, "required": true}' />
+                            <div class="form-text">JSON format</div>
+                        </div>
+                    </div>
+
+                    <!-- Example Output -->
+                    <div class="mb-3">
+                        <label class="form-label fw-bold">
+                            <i class="fas fa-lightbulb me-1 text-warning"></i>مثال المخرجات
+                        </label>
+                        <textarea class="form-control" id="exampleOutput" rows="4"
+                                  placeholder="أدخل مثالاً للمخرجات المتوقعة من الذكاء الاصطناعي..."></textarea>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script src="/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+    $(document).ready(function () {
+        let allFields = [];
+        let currentFieldCode = null;
+
+        // Load all fields on page load
+        loadFields();
+
+        async function loadFields() {
+            try {
+                const resp = await fetch('/api/admin/templates/prompts', { credentials: 'include' });
+                const json = await resp.json();
+
+                if (json.success && json.data) {
+                    allFields = json.data;
+                    renderTree(allFields);
+                    $('#fieldTreeLoading').hide();
+                    $('#fieldCount').text(`${allFields.length} حقل`);
+                } else {
+                    $('#fieldTreeLoading').html('<p class="text-danger small">فشل تحميل الحقول</p>');
+                }
+            } catch (err) {
+                console.error('Load fields error:', err);
+                $('#fieldTreeLoading').html('<p class="text-danger small">خطأ في الاتصال</p>');
+            }
+        }
+
+        function renderTree(fields) {
+            const tree = $('#fieldTree');
+            tree.empty();
+
+            if (fields.length === 0) {
+                tree.html('<div class="text-center text-muted py-4"><p>لا توجد حقول بتعليمات محسّنة</p></div>');
+                return;
+            }
+
+            fields.forEach(f => {
+                const hasPrompt = !!f.enhancedPrompt;
+                const modelBadge = f.modelHint === 'heavy'
+                    ? '<span class="badge bg-warning badge-model">متقدم</span>'
+                    : '<span class="badge bg-info badge-model">خفيف</span>';
+                const formatBadge = `<span class="badge bg-secondary badge-model">${f.outputFormat || 'text'}</span>`;
+
+                tree.append(`
+                    <a href="#" class="list-group-item list-group-item-action ${hasPrompt ? '' : 'no-prompt'}"
+                       data-field-code="${f.fieldCode}">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <div class="fw-bold">${escapeHtml(f.displayName)}</div>
+                                <small class="text-muted">${escapeHtml(f.fieldCode)}</small>
+                            </div>
+                            <div class="text-end">
+                                ${modelBadge} ${formatBadge}
+                                ${hasPrompt ? '<i class="fas fa-check-circle text-success ms-1"></i>' : '<i class="fas fa-minus-circle text-muted ms-1"></i>'}
+                            </div>
+                        </div>
+                    </a>
+                `);
+            });
+        }
+
+        // Search filter
+        $('#fieldSearch').on('input', function () {
+            const q = $(this).val().toLowerCase();
+            const filtered = allFields.filter(f =>
+                f.displayName.toLowerCase().includes(q) ||
+                f.fieldCode.toLowerCase().includes(q)
+            );
+            renderTree(filtered);
+        });
+
+        // Select field from tree
+        $(document).on('click', '#fieldTree .list-group-item', function (e) {
+            e.preventDefault();
+            const code = $(this).data('field-code');
+            selectField(code);
+            $('#fieldTree .list-group-item').removeClass('active');
+            $(this).addClass('active');
+        });
+
+        async function selectField(fieldCode) {
+            currentFieldCode = fieldCode;
+
+            try {
+                const resp = await fetch(`/api/admin/fields/${fieldCode}/prompt`, { credentials: 'include' });
+                const json = await resp.json();
+
+                if (json.success && json.data) {
+                    const d = json.data;
+                    $('#editorFieldName').text(d.displayName);
+                    $('#editorFieldCode').text(d.fieldCode);
+                    $('#originalPrompt').val(d.originalPrompt || '');
+                    $('#enhancedPrompt').val(d.enhancedPrompt || '');
+                    $('#modelHint').val(d.modelHint || 'light');
+                    $('#outputFormat').val(d.outputFormat || 'text');
+                    $('#exampleOutput').val(d.exampleOutput || '');
+                    $('#validationRules').val(d.validationRules || '');
+
+                    $('#editorEmpty').addClass('d-none');
+                    $('#editorPanel').removeClass('d-none');
+                    $('#saveIndicator').removeClass('show');
+                }
+            } catch (err) {
+                console.error('Load field error:', err);
+            }
+        }
+
+        // Save prompt
+        $('#btnSavePrompt').on('click', async function () {
+            if (!currentFieldCode) return;
+
+            const btn = $(this);
+            btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>جاري الحفظ...');
+
+            try {
+                const body = {
+                    enhancedPrompt: $('#enhancedPrompt').val(),
+                    modelHint: $('#modelHint').val(),
+                    exampleOutput: $('#exampleOutput').val(),
+                    outputFormat: $('#outputFormat').val(),
+                    validationRules: $('#validationRules').val()
+                };
+
+                const resp = await fetch(`/api/admin/fields/${currentFieldCode}/prompt`, {
+                    method: 'PUT',
+                    credentials: 'include',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body)
+                });
+
+                const json = await resp.json();
+
+                if (json.success) {
+                    $('#saveIndicator').addClass('show');
+                    setTimeout(() => $('#saveIndicator').removeClass('show'), 3000);
+
+                    // Update tree item
+                    const treeItem = $(`#fieldTree [data-field-code="${currentFieldCode}"]`);
+                    if (body.enhancedPrompt) {
+                        treeItem.removeClass('no-prompt');
+                    }
+
+                    // Refresh cached list
+                    const idx = allFields.findIndex(f => f.fieldCode === currentFieldCode);
+                    if (idx >= 0) {
+                        allFields[idx].enhancedPrompt = body.enhancedPrompt;
+                        allFields[idx].modelHint = body.modelHint;
+                        allFields[idx].outputFormat = body.outputFormat;
+                    }
+                } else {
+                    alert('فشل الحفظ: ' + (json.error || ''));
+                }
+            } catch (err) {
+                console.error('Save error:', err);
+                alert('حدث خطأ في حفظ التعديلات');
+            } finally {
+                btn.prop('disabled', false).html('<i class="fas fa-save me-1"></i>حفظ التعديلات');
+            }
+        });
+
+        function escapeHtml(text) {
+            if (!text) return '';
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    });
+    </script>
+}

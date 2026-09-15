@@ -1,126 +1,29 @@
-﻿@* Views/Chat/_Head.cshtml - Head Section with Dark Mode Support *@
+﻿@* Views/Chat/_Head.cshtml - Head Section with Bootstrap 5 *@
 
-<!-- Theme and viewport meta tags -->
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1e293b" media="(prefers-color-scheme: dark)">
-<meta name="color-scheme" content="light dark">
+<!-- Meta tags -->
+<meta name="theme-color" content="#ffffff">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 
 <!-- Preconnect to external domains for better performance -->
 <link rel="preconnect" href="https://cdnjs.cloudflare.com">
 <link rel="preconnect" href="https://cdn.jsdelivr.net">
 
-<!-- Critical CSS for theme switching (inline to prevent FOUC) -->
-<style>
-    /* Prevent Flash of Unstyled Content during theme transitions */
-    html {
-        transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-
-    body {
-        transition: background-color 0.3s cubic-bezier(0.4, 0, 0.2, 1),
-                   color 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-    }
-
-    /* Theme loading state */
-    .theme-loading {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100%;
-        height: 100%;
-        background: var(--bg-primary, #ffffff);
-        z-index: 9999;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        opacity: 0;
-        pointer-events: none;
-        transition: opacity 0.2s ease;
-    }
-
-    .theme-loading.active {
-        opacity: 1;
-        pointer-events: all;
-    }
-
-    /* Early theme detection script result */
-    html:not([data-theme-ready]) {
-        visibility: hidden;
-    }
-
-    html[data-theme-ready] {
-        visibility: visible;
-    }
-</style>
-
-<!-- Early theme detection script to prevent FOUC -->
-<script>
-    (function() {
-        'use strict';
-
-        // Get stored theme or system preference
-        function getInitialTheme() {
-            try {
-                const stored = localStorage.getItem('theme');
-                if (stored === 'light' || stored === 'dark') {
-                    return stored;
-                }
-            } catch (e) {
-                console.warn('localStorage not available');
-            }
-
-            // Fall back to system preference
-            return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        }
-
-        // Apply theme immediately
-        function applyInitialTheme() {
-            const theme = getInitialTheme();
-            const root = document.documentElement;
-
-            if (theme === 'dark') {
-                root.setAttribute('data-theme', 'dark');
-            } else {
-                root.removeAttribute('data-theme');
-            }
-
-            // Update meta theme-color
-            const metaThemeColor = document.querySelector('meta[name="theme-color"]:not([media])');
-            if (metaThemeColor) {
-                metaThemeColor.content = theme === 'dark' ? '#1e293b' : '#ffffff';
-            }
-
-            // Mark as ready
-            root.setAttribute('data-theme-ready', 'true');
-
-            // Store the applied theme
-            window.__initialTheme = theme;
-        }
-
-        // Apply theme immediately if DOM is ready, otherwise wait
-        if (document.documentElement) {
-            applyInitialTheme();
-        } else {
-            document.addEventListener('DOMContentLoaded', applyInitialTheme);
-        }
-    })();
-</script>
+<!-- Bootstrap 5 RTL CSS -->
+<link href="~/lib/bootstrap/dist/css/bootstrap.rtl.min.css" rel="stylesheet" asp-append-version="true">
 
 <!-- External CSS and JavaScript libraries -->
 <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet" crossorigin="anonymous">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jquery/3.7.1/jquery.min.js" crossorigin="anonymous"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.11/signalr.min.js" crossorigin="anonymous"></script>
+<!-- SignalR removed; using REST API -->
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js" crossorigin="anonymous"></script>
 
 <!-- Mermaid.js for workflow diagram rendering -->
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js" crossorigin="anonymous"></script>
 <script>mermaid.initialize({ startOnLoad: false, theme: 'default', flowchart: { useMaxWidth: true, htmlLabels: true } });</script>
 
-<!-- Syntax highlighting with theme support -->
+<!-- Syntax highlighting -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" crossorigin="anonymous"></script>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="(prefers-color-scheme: light)">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css">
 
 <!-- Main application CSS -->
 <link rel="stylesheet" href="~/css/styles.css" asp-append-version="true" media="all">
@@ -131,7 +34,7 @@
 <!-- Application manifest for PWA support -->
 @* <link rel="manifest" href="~/manifest.json"> *@
 
-<!-- Favicon with theme support -->
+<!-- Favicon -->
 <link rel="icon" href="~/favicon.ico" type="image/x-icon">
 <link rel="icon" href="~/favicon-32x32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="~/favicon-16x16.png" sizes="16x16" type="image/png">
@@ -149,110 +52,6 @@
 
 <!-- Disable automatic phone number detection -->
 <meta name="format-detection" content="telephone=no">
-
-<!-- Enhanced theme switching support -->
-<script>
-    // Enhanced theme detection with better performance
-    window.addEventListener('DOMContentLoaded', function() {
-        // Remove any loading states
-        document.querySelectorAll('.theme-loading').forEach(el => el.remove());
-
-        // Initialize highlight.js with theme awareness
-        if (window.hljs) {
-            hljs.highlightAll();
-
-            // Update syntax highlighting when theme changes
-            document.addEventListener('themeChanged', function(e) {
-                const theme = e.detail.theme;
-
-                // Update highlight.js theme
-                const lightTheme = document.querySelector('link[href*="github.min.css"]');
-                const darkTheme = document.querySelector('link[href*="github-dark.min.css"]');
-
-                if (lightTheme && darkTheme) {
-                    lightTheme.media = theme === 'light' ? 'all' : 'not all';
-                    darkTheme.media = theme === 'dark' ? 'all' : 'not all';
-
-                    // Re-highlight all code blocks
-                    document.querySelectorAll('pre code').forEach(block => {
-                        hljs.highlightElement(block);
-                    });
-                }
-            });
-        }
-
-        // Optimize images for theme
-        function updateImagesForTheme(theme) {
-            document.querySelectorAll('img[data-light-src], img[data-dark-src]').forEach(img => {
-                const lightSrc = img.dataset.lightSrc;
-                const darkSrc = img.dataset.darkSrc;
-
-                if (theme === 'dark' && darkSrc) {
-                    img.src = darkSrc;
-                } else if (theme === 'light' && lightSrc) {
-                    img.src = lightSrc;
-                }
-            });
-        }
-
-        // Update images on theme change
-        document.addEventListener('themeChanged', function(e) {
-            updateImagesForTheme(e.detail.theme);
-        });
-
-        // Apply initial image theme
-        updateImagesForTheme(window.__initialTheme || 'light');
-    });
-
-    // Performance monitoring
-    if ('PerformanceObserver' in window) {
-        // Monitor largest contentful paint
-        new PerformanceObserver((entryList) => {
-            for (const entry of entryList.getEntries()) {
-                console.log('LCP candidate:', entry.startTime, entry.element);
-            }
-        }).observe({type: 'largest-contentful-paint', buffered: true});
-
-        // Monitor cumulative layout shift
-        new PerformanceObserver((entryList) => {
-            for (const entry of entryList.getEntries()) {
-                if (!entry.hadRecentInput) {
-                    //console.log('CLS:', entry.value, entry.sources);
-                }
-            }
-        }).observe({type: 'layout-shift', buffered: true});
-    }
-
-    // Preload critical resources based on user interaction
-    function preloadCriticalResources() {
-        // Preload fonts
-        const fontLink = document.createElement('link');
-        fontLink.rel = 'preload';
-        fontLink.href = '/fonts/segoe-ui.woff2';
-        fontLink.as = 'font';
-        fontLink.type = 'font/woff2';
-        fontLink.crossOrigin = 'anonymous';
-        document.head.appendChild(fontLink);
-
-        // Preload common images
-        ['new-document-icon.svg', 'template-icon.svg'].forEach(image => {
-            const link = document.createElement('link');
-            link.rel = 'preload';
-            link.href = `/images/${image}`;
-            link.as = 'image';
-            document.head.appendChild(link);
-        });
-    }
-
-    // Initialize preloading on first user interaction
-    ['mousedown', 'touchstart', 'keydown'].forEach(event => {
-        document.addEventListener(event, preloadCriticalResources, { once: true });
-    });
-</script>
-
-<!-- Critical resource hints -->
-<link rel="preload" href="~/css/styles.css" as="style">
-<link rel="preload" href="~/js/theme-toggle.js" as="script">
 
 <!-- Structured data for search engines -->
 <script type="application/ld+json">

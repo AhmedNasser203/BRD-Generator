@@ -1,6 +1,6 @@
-@* Views/Chat/_Modals.cshtml - All Modals *@
+@* Views/Chat/_ModalsAndContextMenus.cshtml - Bootstrap 5 Modals *@
 
-@* Context Menu *@
+@* Context Menu - kept as custom styled element *@
 <div class="context-menu" id="contextMenu" role="menu" aria-label="خيارات الجلسة">
     <button class="context-menu-item" id="continueSession" role="menuitem">
         <i class="fas fa-play" aria-hidden="true"></i>
@@ -16,83 +16,165 @@
     </button>
 </div>
 
-<!-- Project Name Modal -->
-<div class="modal" id="projectNameModal" role="dialog" aria-modal="true" aria-labelledby="projectNameModalTitle">
-    <div class="modal-content">
-        <div class="modal-header">
-            <h3 class="modal-title" id="projectNameModalTitle">بدء إنشاء وثيقة جديدة</h3>
-            <p class="modal-subtitle">أدخل معلومات المشروع وسيقوم الذكاء الاصطناعي بإعداد مسودة أولية</p>
-        </div>
-        <div class="project-setup">
-            <div class="form-group">
-                <label for="projectNameInput">اسم المشروع:</label>
-                <input type="text" class="form-input" id="projectNameInput" placeholder="مثال: نظام إدارة الموارد البشرية">
+<!-- Project Name Modal - Bootstrap 5 -->
+<div class="modal fade" id="projectNameModal" tabindex="-1" aria-labelledby="projectNameModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="projectNameModalLabel">بدء إنشاء وثيقة جديدة</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
             </div>
-            <div class="form-group">
-                <label for="projectBriefInput">صف بإيجاز ما يقدمه هذا النظام أو الخدمة:</label>
-                <textarea class="form-input" id="projectBriefInput" rows="3" dir="rtl"
-                    placeholder="مثال: خدمة تسجيل تطبيقات التوصيل — تشمل تقديم الطلب ودراسته وإصدار الشهادة."
-                    style="resize: vertical; min-height: 70px;"></textarea>
-                <small class="form-hint">كلما وصفت أكثر، كان المحتوى المقترح أفضل</small>
+            <div class="modal-body">
+                <p class="text-muted mb-3">أدخل معلومات المشروع وسيقوم الذكاء الاصطناعي بإعداد مسودة أولية</p>
+                <div class="mb-3">
+                    <label for="projectNameInput" class="form-label">اسم المشروع:</label>
+                    <input type="text" class="form-control" id="projectNameInput" placeholder="مثال: نظام إدارة الموارد البشرية">
+                </div>
+                <div class="mb-3">
+                    <label for="projectBriefInput" class="form-label">صف بإيجاز ما يقدمه هذا النظام أو الخدمة:</label>
+                    <textarea class="form-control" id="projectBriefInput" rows="3" dir="rtl"
+                        placeholder="مثال: خدمة تسجيل تطبيقات التوصيل — تشمل تقديم الطلب ودراسته وإصدار الشهادة."></textarea>
+                    <small class="form-text text-muted">كلما وصفت أكثر، كان المحتوى المقترح أفضل</small>
+                </div>
+                <div id="selectedSectionsDisplay" style="display:none;"></div>
             </div>
-            <div id="selectedSectionsDisplay" style="display:none;"></div>
-        </div>
-        <div class="modal-buttons">
-            <button class="btn btn-secondary" onclick="closeModal('projectNameModal')">إلغاء</button>
-            <button class="btn btn-primary" id="startDocumentCreation">
-                <i class="fas fa-magic" aria-hidden="true" style="margin-inline-end: 6px;"></i>ابدأ الإنشاء
-            </button>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+                <button type="button" class="btn btn-primary" id="startDocumentCreation">
+                    <i class="fas fa-magic me-1" aria-hidden="true"></i>ابدأ الإنشاء
+                </button>
+            </div>
         </div>
     </div>
 </div>
 
-<!-- Rename Modal -->
-<div class="modal" id="renameModal" role="dialog" aria-modal="true" aria-labelledby="renameModalTitle">
-    <div class="modal-content">
-        <div class="modal-header">
-            <h3 class="modal-title" id="renameModalTitle">إعادة تسمية الجلسة</h3>
-            <p class="modal-subtitle">أدخل اسماً جديداً للجلسة</p>
-        </div>
-        <label for="newSessionTitle" class="sr-only">عنوان الجلسة الجديد</label>
-        <input type="text" class="modal-input" id="newSessionTitle" placeholder="عنوان الجلسة">
-        <div class="modal-buttons">
-            <button class="btn btn-secondary" onclick="closeModal('renameModal')">إلغاء</button>
-            <button class="btn btn-primary" id="confirmRename">إعادة تسمية</button>
-        </div>
-    </div>
-</div>
-
-<!-- Delete Modal -->
-<div class="modal" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
-    <div class="modal-content">
-        <div class="modal-header">
-            <div class="modal-warning-icon" aria-hidden="true">
-                <i class="fas fa-exclamation-triangle"></i>
+<!-- Rename Modal - Bootstrap 5 -->
+<div class="modal fade" id="renameModal" tabindex="-1" aria-labelledby="renameModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="renameModalLabel">إعادة تسمية الجلسة</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
             </div>
-            <h3 class="modal-title" id="deleteModalTitle">تأكيد الحذف</h3>
-            <p class="modal-subtitle">هل أنت متأكد من حذف الجلسة: <span id="deleteSessionTitle">...</span>؟</p>
-        </div>
-        <div class="modal-buttons">
-            <button class="btn btn-secondary" onclick="closeModal('deleteModal')">لا</button>
-            <button class="btn btn-danger" id="confirmDelete">نعم، احذف</button>
+            <div class="modal-body">
+                <p class="text-muted mb-3">أدخل اسماً جديداً للجلسة</p>
+                <label for="newSessionTitle" class="form-label">عنوان الجلسة الجديد</label>
+                <input type="text" class="form-control" id="newSessionTitle" placeholder="عنوان الجلسة">
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+                <button type="button" class="btn btn-primary" id="confirmRename">إعادة تسمية</button>
+            </div>
         </div>
     </div>
 </div>
 
-<!-- Bookmark Modal -->
-<div class="modal" id="bookmarkModal" role="dialog" aria-modal="true" aria-labelledby="bookmarkModalTitle">
-    <div class="modal-content">
-        <div class="modal-header">
-            <h3 class="modal-title" id="bookmarkModalTitle">إضافة علامة مرجعية</h3>
-            <p class="modal-subtitle">احفظ هذه الجلسة للوصول السريع</p>
-        </div>
-        <label for="bookmarkTitle" class="sr-only">عنوان العلامة المرجعية</label>
-        <input type="text" class="modal-input" id="bookmarkTitle" placeholder="عنوان العلامة المرجعية">
-        <label for="bookmarkDescription" class="sr-only">وصف العلامة المرجعية</label>
-        <input type="text" class="modal-input" id="bookmarkDescription" placeholder="وصف (اختياري)">
-        <div class="modal-buttons">
-            <button class="btn btn-secondary" onclick="closeModal('bookmarkModal')">إلغاء</button>
-            <button class="btn btn-primary" id="confirmBookmark">إضافة</button>
+<!-- Delete Modal - Bootstrap 5 -->
+<div class="modal fade" id="deleteModal" tabindex="-1" aria-labelledby="deleteModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div class="modal-warning-icon text-warning me-2" aria-hidden="true">
+                    <i class="fas fa-exclamation-triangle fa-lg"></i>
+                </div>
+                <div>
+                    <h5 class="modal-title" id="deleteModalLabel">تأكيد الحذف</h5>
+                    <p class="text-muted mb-0">هل أنت متأكد من حذف الجلسة: <span id="deleteSessionTitle" class="fw-bold">...</span>؟</p>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">لا</button>
+                <button type="button" class="btn btn-danger" id="confirmDelete">نعم، احذف</button>
+            </div>
         </div>
     </div>
 </div>
+
+<!-- Bookmark Modal - Bootstrap 5 -->
+<div class="modal fade" id="bookmarkModal" tabindex="-1" aria-labelledby="bookmarkModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="bookmarkModalLabel">إضافة علامة مرجعية</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted mb-3">احفظ هذه الجلسة للوصول السريع</p>
+                <div class="mb-3">
+                    <label for="bookmarkTitle" class="form-label">عنوان العلامة المرجعية</label>
+                    <input type="text" class="form-control" id="bookmarkTitle" placeholder="عنوان العلامة المرجعية">
+                </div>
+                <div class="mb-3">
+                    <label for="bookmarkDescription" class="form-label">وصف العلامة المرجعية (اختياري)</label>
+                    <input type="text" class="form-control" id="bookmarkDescription" placeholder="وصف (اختياري)">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إلغاء</button>
+                <button type="button" class="btn btn-primary" id="confirmBookmark">إضافة</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@* AI Instructions Modal (US4 - T033) *@
+<div class="modal fade" id="aiInstructionsModal" tabindex="-1" aria-labelledby="aiInstructionsModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="aiInstructionsModalLabel">
+                    <i class="fas fa-robot text-primary"></i>
+                    تعليمات الذكاء الاصطناعي للحقل
+                </h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="إغلاق"></button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" id="aiInstructionsFieldCode">
+
+                <div class="mb-3">
+                    <label class="form-label fw-bold">اسم الحقل:</label>
+                    <p class="form-text" id="aiInstructionsFieldName"></p>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label fw-bold">التعليمات المحسّنة:</label>
+                    <pre class="form-control bg-light border-0" id="aiInstructionsEnhancedPrompt" dir="rtl" style="white-space: pre-wrap; min-height: 150px; text-align: right;"></pre>
+                </div>
+
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label fw-bold">نوع النموذج:</label>
+                        <span class="badge bg-primary" id="aiInstructionsModelHint"></span>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label fw-bold">تنسيق المخرجات:</label>
+                        <span class="badge bg-info" id="aiInstructionsOutputFormat"></span>
+                    </div>
+                </div>
+
+                <div class="mb-3" id="aiInstructionsExampleContainer" style="display: none;">
+                    <label class="form-label fw-bold">مثال على المخرجات:</label>
+                    <pre class="form-control bg-light border-0" id="aiInstructionsExampleOutput" dir="rtl" style="white-space: pre-wrap; text-align: right;"></pre>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">إغلاق</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    function closeAiInstructionsModal() {
+        const el = document.getElementById('aiInstructionsModal');
+        // Use getOrCreateInstance to match how showAiInstructions opens it
+        const instance = bootstrap.Modal.getOrCreateInstance(el);
+        if (instance) { instance.hide(); return; }
+        // Fallback: remove modal manually
+        el.classList.remove('show');
+        el.style.display = 'none';
+        el.setAttribute('aria-hidden', 'true');
+        document.body.classList.remove('modal-open');
+        document.querySelectorAll('.modal-backdrop').forEach(b => b.remove());
+    }
+</script>

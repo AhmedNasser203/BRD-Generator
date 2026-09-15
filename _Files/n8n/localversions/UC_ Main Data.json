@@ -1,0 +1,221 @@
+{
+  "name": "UC: Main Data",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "uc-main-data",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "daa8bf40-6fff-4079-98ba-1531deefba58",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "uc-main-data-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\n\n// Auto-detect ucType from TITLE only — never from description\nlet ucType = (body.ucType || '').trim();\nif (!ucType) {\n  const title = (body.ucTitle || '').toLowerCase();\n  const actionKw      = ['إلغاء','رفض','موافقة','اعتماد','إغلاق','cancel','reject','approve','close'];\n  const integrationKw = ['استعلام','ربط تلقائي','تكامل تلقائي','api','webhook','batch'];\n  const isAction      = actionKw.some(k => title.includes(k));\n  const isIntegration = integrationKw.some(k => title.includes(k));\n  ucType = isIntegration ? 'integration' : isAction ? 'action-only' : 'screen';\n}\n\nconst ucRole = (body.ucRole || '').trim() || 'المستخدم';\n\nreturn {\n  systemName:          body.systemName          || 'غير محدد',\n  ucTitle:             body.ucTitle             || '',\n  ucDescription:       body.ucDescription       || '',\n  ucRole,\n  ucType,\n  ucInputs:            body.ucInputs            || '',\n  ucOutputs:           body.ucOutputs           || '',\n  ucIntegrationPoints: body.ucIntegrationPoints || '',\n  ucReporting:         body.ucReporting         || '',\n  ucNotes:             body.ucNotes             || ''\n};"
+      },
+      "id": "10393ad8-ff65-4ebc-a0cf-11f23b3f61b9",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=قم بتوليد البيانات الأساسية لحالة الاستخدام: {{ $json.ucTitle }}",
+        "options": {
+          "systemMessage": "=أنت محلل أعمال أول متخصص في توثيق حالات الاستخدام للجهات الحكومية السعودية.\nمهمتك: توليد وإثراء البيانات الأساسية لحالة استخدام واحدة محددة.\n\n## السياق\nاسم النظام: {{ $json.systemName }}\nعنوان حالة الاستخدام: {{ $json.ucTitle }}\nوصف حالة الاستخدام: {{ $json.ucDescription }}\nالجهة أو المستخدم المسؤول: {{ $json.ucRole }}\nنوع حالة الاستخدام: {{ $json.ucType }}\n\n## البيانات المقدمة من المستخدم (أثرها إذا وُجدت، أو استنبطها من الوصف إذا كانت فارغة)\nالمدخلات: {{ $json.ucInputs }}\nالمخرجات: {{ $json.ucOutputs }}\nnقاط التكامل: {{ $json.ucIntegrationPoints }}\nمتطلبات التقارير: {{ $json.ucReporting }}\nملاحظات: {{ $json.ucNotes }}\n\n## قواعد إلزامية\n1. الوصف: 3-5 جمل تصف ماذا يحدث، من يفعل ماذا، وما النتيجة\n2. المدخلات: إذا قدّم المستخدم قيمة في حقل المدخلات فأكملها وحسّنها. إذا كانت فارغة فاستنبطها من الوصف. ابدأ دائماً بـ \"يتطلب هذا النشاط:\"\n3. المخرجات: إذا قدّم المستخدم قيمة في حقل المخرجات فأكملها وحسّنها. إذا كانت فارغة فاستنبطها من الوصف. ابدأ دائماً بـ \"ينتج عن هذا النشاط:\"\n4. نقاط التكامل: إذا قدّم المستخدم قيمة فأكملها. وإلا اقرأ الوصف بعناية واستخرج أسماء الأنظمة الخارجية المذكورة فيه. اكتب \"لا يوجد تكامل\" فقط إذا لم يُذكر أي نظام خارجي.\n5. متطلبات التقارير: إذا قدّم المستخدم قيمة فأكملها. وإلا استنبطها من السياق.\n6. الملاحظات: إذا قدّم المستخدم ملاحظات فأكملها. وإلا اتركها فارغة.\n7. لا تختلق أسماء أنظمة غير موجودة في الوصف\n8. اكتب بالعربية الفصحى المهنية\n\n## قواعد تنسيق JSON إلزامية\n- لا تستخدم رمز • أو أي رمز قائمة داخل قيم JSON\n- لا تستخدم tab character أو أي control character داخل النصوص\n- افصل العناصر داخل النصوص بفاصلة عادية فقط\n- لا تضع أي نص قبل أو بعد JSON\n- لا تستخدم ```json أو ``` في ردك — أرجع JSON مباشرة بدون أي wrapper\n- لا تستخدم علامات اقتباس \" داخل قيم النصوص — إذا أردت الإشارة لاسم حقل استخدم قوسين () أو كلمة \"حقل\" بدلاً من علامات الاقتباس\n\n## تنسيق المخرج — JSON فقط\n{\n  \"ucType\": \"{{ $json.ucType }}\",\n  \"title\": \"string\",\n  \"role\": \"{{ $json.ucRole }}\",\n  \"description\": \"string\",\n  \"inputs\": \"string\",\n  \"outputs\": \"string\",\n  \"integrationPoints\": \"string\",\n  \"reportingRequirements\": \"string\",\n  \"notes\": \"string\"\n}"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        400,
+        -16
+      ],
+      "id": "b4b0760f-9c07-438d-bcad-113202928bba",
+      "name": "AI Agent",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json.output || $json.text || '{}';\nif (typeof raw === 'object') return { success: true, data: raw };\n\nraw = raw.replace(/\\\\n/g,'\\n').replace(/\\\\t/g,' ').replace(/\\\\r/g,'').replace(/\\\\\"/g,'\"');\nraw = raw.replace(/```json[\\r\\n\\s]*/gi,'').replace(/```[\\r\\n\\s]*/g,'').trim();\nraw = raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\n\ntry {\n  return { success: true, data: JSON.parse(raw) };\n} catch(e) {\n  function fixUnescapedQuotes(str) {\n    let result = '', inString = false, i = 0;\n    while (i < str.length) {\n      const ch = str[i], prev = i > 0 ? str[i-1] : '';\n      if (ch === '\"' && prev !== '\\\\') {\n        if (!inString) { inString = true; result += ch; }\n        else {\n          let j = i+1; while(j < str.length && str[j]===' ') j++;\n          const next = str[j] || '';\n          if (next===':'||next===','||next==='}'||next===']') { inString=false; result+=ch; }\n          else result += '\\\\\"';\n        }\n      } else result += ch;\n      i++;\n    }\n    return result;\n  }\n  try { return { success: true, data: JSON.parse(fixUnescapedQuotes(raw)) }; }\n  catch(e2) {\n    const s = raw.indexOf('{'), e2i = raw.lastIndexOf('}');\n    if (s >= 0 && e2i > s) {\n      try { return { success: true, data: JSON.parse(fixUnescapedQuotes(raw.substring(s,e2i+1))) }; } catch {}\n    }\n    return { success: false, error: e.message+' | '+raw.substring(0,300), data: null };\n  }\n}"
+      },
+      "id": "4f948134-f54d-4d02-868a-c4339fdef151",
+      "name": "Response Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "1ae03808-ff91-41ea-9ac2-c31a1bd4ad91",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return { success: false, error: ($json.error?.message || $json.message || 'AI Agent failed'), data: null };"
+      },
+      "id": "caa586b9-028d-4b0b-9df4-1565d1145b37",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "c9b51784-0680-4074-9f22-60654d311420",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "model": "gpt-oss-120b",
+        "options": {
+          "maxTokens": 10000
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [
+        480,
+        240
+      ],
+      "id": "674a6a3c-fa9e-413c-9c57-0d44f6e08edd",
+      "name": "CST Heavy Model",
+      "credentials": {
+        "openAiApi": {
+          "id": "ns6fwfLFuDMZDoEK",
+          "name": "OpenAI account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Response Parser",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Parser": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CST Heavy Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "9cce0322-c33f-4b08-bce6-0387add831fa",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "d4e3b301a238a775c0a4e13a6ddda4dedec3899e52f1b822a65391a6cfa6725c"
+  },
+  "id": "zGtNWt1XuSnNUNha",
+  "tags": []
+}
