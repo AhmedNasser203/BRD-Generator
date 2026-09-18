@@ -1,0 +1,262 @@
+{
+  "id": "e9jclYZRJR8sVvRm",
+  "name": "UC: Business Rules",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "uc-business-rules",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "0658c8fa-4f03-41d0-b72e-1b7bc2de5610",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "uc-business-rules-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\nconst mainData = body.mainData || null;\n\n// Priority: 1) mainData.ucType  2) body.ucType  3) auto-detect from title only\nlet ucType = '';\nif (mainData && mainData.ucType && mainData.ucType.trim()) {\n  ucType = mainData.ucType.trim();\n} else if (body.ucType && body.ucType.trim()) {\n  ucType = body.ucType.trim();\n} else {\n  const title = (body.ucTitle || '').toLowerCase();\n  const actionKw      = ['إلغاء','رفض','موافقة','اعتماد','إغلاق','cancel','reject','approve','close'];\n  const integrationKw = ['استعلام تلقائي','ربط تلقائي','تكامل تلقائي','api call','webhook','batch'];\n  const isAction      = actionKw.some(k => title.includes(k));\n  const isIntegration = integrationKw.some(k => title.includes(k));\n  ucType = isIntegration ? 'integration' : isAction ? 'action-only' : 'screen';\n}\n\nconst ucRole = (mainData && mainData.role) || (body.ucRole || '').trim() || 'المستخدم';\nconst ruleCount = ucType === 'action-only' ? '4-7 قواعد' : ucType === 'integration' ? '8-15 قاعدة' : '7-12 قاعدة';\n\n// ── mainData summary (Agent 1 output) ── compact, skip empty fields\nconst mainDataSummary = mainData\n  ? [\n      mainData.description      ? `الوصف: ${mainData.description}` : '',\n      mainData.inputs           ? `المدخلات: ${mainData.inputs}` : '',\n      mainData.outputs          ? `المخرجات: ${mainData.outputs}` : '',\n      mainData.notes            ? `ملاحظات المحلل (تفاصيل وقواعد مؤكدة): ${mainData.notes}` : '',\n      mainData.integrationPoints? `نقاط التكامل: ${mainData.integrationPoints}` : ''\n    ].filter(Boolean).join('\\n')\n  : '(لم يتم تقديم بيانات من المرحلة الأولى)';\n\n// ── Slim screen fields summary (Agent 3 output) — titles + mandatory only, no codes/notes ──\nconst screenFields = body.screenFields || [];\nconst screenFieldsSummary = screenFields.length > 0\n  ? screenFields\n      .filter(f => f.type !== 'Button' && f.type !== 'Label')\n      .map(f => {\n        const m = f.mandatoryType === 'Conditional' ? 'شرطي'\n                : f.isMandatory ? 'إلزامي' : 'اختياري';\n        return `- ${f.title} (${m})`;\n      })\n      .join('\\n')\n  : '(لم يتم تقديم حقول شاشة)';\n\n// ── User-provided seed rules (optional) ──\nconst ucRules = body.ucRules || [];\nconst ucRulesSummary = ucRules.length > 0\n  ? 'القواعد المقدمة من المستخدم (أكملها وحسّنها ولا تكررها):\\n' +\n    ucRules.map(r => `- ${r}`).join('\\n')\n  : '(لم يقدم المستخدم قواعد مسبقة)';\n\nreturn {\n  systemName:          body.systemName    || 'غير محدد',\n  ucTitle:             body.ucTitle       || '',\n  ucDescription:       body.ucDescription || '',\n  ucRole,\n  ucType,\n  ruleCount,\n  mainDataSummary,\n  screenFieldsSummary,\n  ucRulesSummary\n};"
+      },
+      "id": "dd86a5c8-1684-4e5e-963a-2db43aa65c1d",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "748fd522-7a00-420c-bdc5-26a19aad3e8a-system",
+              "name": "systemPrompt",
+              "value": "=أنت محلل أعمال متخصص في استخراج وصياغة قواعد العمل للأنظمة الحكومية السعودية.\nمهمتك: توليد قواعد العمل الخاصة بحالة استخدام محددة.\n\n## السياق\nاسم النظام: {{ $json.systemName }}\nعنوان حالة الاستخدام: {{ $json.ucTitle }}\nوصف حالة الاستخدام: {{ $json.ucDescription }}\nالجهة أو المستخدم المسؤول: {{ $json.ucRole }}\nنوع حالة الاستخدام: {{ $json.ucType }}\n\n## بيانات المرحلة الأولى\n{{ $json.mainDataSummary }}\n\n## حقول الشاشة المتاحة\n{{ $json.screenFieldsSummary }}\n\n## القواعد المقدمة من المستخدم\n{{ $json.ucRulesSummary }}\n\n## تعليمات الإثراء\n- ملاحظات المحلل في بيانات المرحلة الأولى هي المصدر الأول: حوّل كل قاعدة أو قيد أو صلاحية أو حالة استثناء مذكورة فيها إلى قاعدة عمل مستقلة، ولا تُسقط أياً منها لتلتزم بعدد القواعد\n- لا تخترع أرقاماً أو مهلاً زمنية أو عدد محاولات أو نسباً أو سلوكاً عند فشل التكامل لم يُذكر في السياق. إن لم يُذكر سلوك الفشل فاكتفِ بقاعدة عرض رسالة خطأ للمستخدم\n- إذا كانت حقول الشاشة متاحة: أنشئ قاعدة تحقق لكل حقل إلزامي باستخدام اسم الحقل بالضبط كما ورد\n- إذا كانت الحقول الشرطية متاحة: أنشئ قاعدة تغطي شرط الإلزامية لكل حقل شرطي\n- إذا كانت نقاط التكامل محددة: أضف قاعدة استثناء لكل نظام تكامل تصف ماذا يحدث عند فشله\n- إذا كانت قواعد المستخدم متاحة: أكملها وحسّنها صياغةً ولا تكررها\n- إذا لم تكن أي بيانات إضافية متاحة: استنبط القواعد من وصف حالة الاستخدام مباشرة\n\n## معايير قواعد العمل الإلزامية\nكل قاعدة يجب أن:\n- تبدأ بإحدى الكلمات: يجب | لا يجوز | في حالة | عند | يتم\n- تكون قابلة للتنفيذ برمجياً (يمكن ترجمتها إلى شرط if)\n- تكون فريدة ومحددة وغير مكررة\n\n## توزيع القواعد المطلوب\n1. التحقق من صحة البيانات — validation (2-3 قواعد): قاعدة لكل حقل إلزامي\n2. صلاحيات الوصول — access (1-2 قاعدة)\n3. شروط الإكمال — completion (2-3 قواعد)\n4. الاستثناءات والحالات الخاصة — exception (1-3 قواعد): قاعدة لكل نقطة تكامل\n5. الوقت والمهل — timing (فقط إذا ذُكرت مهل أو احتساب وقت في السياق، وإلا فلا شيء)\n\n## عدد القواعد المطلوب: {{ $json.ruleCount }}\n\n## قواعد تنسيق JSON إلزامية\n- لا تستخدم رمز • أو أي رمز قائمة داخل قيم JSON\n- لا تستخدم tab character أو أي control character داخل النصوص\n- افصل العناصر داخل النصوص بفاصلة عادية فقط\n- لا تضع أي نص قبل أو بعد JSON\n- لا تستخدم ```json أو ``` في ردك — أرجع JSON مباشرة بدون أي wrapper\n- لا تستخدم علامات اقتباس \" داخل قيم النصوص — إذا أردت الإشارة لاسم حقل استخدم قوسين () أو كلمة \"حقل\" بدلاً من علامات الاقتباس\n\n## تنسيق المخرج — JSON فقط\n{\n  \"businessRules\": [\n    { \"code\": \"BR-001\", \"category\": \"validation|access|completion|exception|timing\", \"text\": \"string\" }\n  ]\n}",
+              "type": "string"
+            },
+            {
+              "id": "748fd522-7a00-420c-bdc5-26a19aad3e8a-user",
+              "name": "userPrompt",
+              "value": "=قم بتوليد قواعد العمل لحالة الاستخدام: {{ $json.ucTitle }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "748fd522-7a00-420c-bdc5-26a19aad3e8a-prompt",
+      "name": "AI Agent Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        196,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({\"model\":\"qwen/qwen3.8-flash\",\"temperature\":0.3,\"max_tokens\":32768,\"reasoning\":{\"enabled\":false } }, { messages: [{ role: 'system', content: $json.systemPrompt }, { role: 'user', content: $json.userPrompt }] })) }}",
+        "options": {
+          "timeout": 170000
+        }
+      },
+      "id": "748fd522-7a00-420c-bdc5-26a19aad3e8a",
+      "name": "AI Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        416,
+        0
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "goKYOhyxAnIyFMpn",
+          "name": "OpenRouter account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Chat completions → the { output } shape the LangChain agent used to return.\nreturn $input.all().map(item => {\n  const choice = Array.isArray(item.json.choices) ? item.json.choices[0] : null;\n  const content = choice && choice.message ? choice.message.content : '';\n  return { json: { output: typeof content === 'string' ? content : '' } };\n});"
+      },
+      "id": "748fd522-7a00-420c-bdc5-26a19aad3e8a-output",
+      "name": "AI Agent Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        636,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json.output || $json.text || '{}';\n\n// Already an object\nif (typeof raw === 'object') {\n  const d = raw;\n  if (Array.isArray(d.businessRules)) {\n    d.businessRules = d.businessRules.map((r,i) => ({\n      code:     r.code     || `BR-${String(i+1).padStart(3,'0')}`,\n      category: r.category || 'validation',\n      text:     r.text     || ''\n    }));\n  }\n  return { success: true, data: d };\n}\n\n// Clean raw string\nraw = raw.replace(/\\\\n/g,'\\n').replace(/\\\\t/g,' ').replace(/\\\\r/g,'').replace(/\\\\\"/g,'\"');\nraw = raw.replace(/```json[\\r\\n\\s]*/gi,'').replace(/```[\\r\\n\\s]*/g,'').trim();\nraw = raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\n\n// Try direct parse first\ntry {\n  let parsed = JSON.parse(raw);\n  if (Array.isArray(parsed.businessRules)) {\n    parsed.businessRules = parsed.businessRules.map((r,i) => ({\n      code:     r.code     || `BR-${String(i+1).padStart(3,'0')}`,\n      category: r.category || 'validation',\n      text:     r.text     || ''\n    }));\n  }\n  return { success: true, data: parsed };\n} catch(e1) {\n  // Fix unescaped quotes using character scanner\n  function fixUnescapedQuotes(str) {\n    let result = '';\n    let inString = false;\n    let isKey = false;\n    let i = 0;\n    while (i < str.length) {\n      const ch = str[i];\n      const prev = i > 0 ? str[i-1] : '';\n      if (ch === '\"' && prev !== '\\\\') {\n        if (!inString) {\n          inString = true;\n          result += ch;\n        } else {\n          // Peek ahead: if next non-space char is : , } ] then this closes the string\n          let j = i + 1;\n          while (j < str.length && str[j] === ' ') j++;\n          const next = str[j] || '';\n          if (next === ':' || next === ',' || next === '}' || next === ']') {\n            inString = false;\n            result += ch;\n          } else {\n            // This quote is inside a string value — escape it\n            result += '\\\\\"';\n          }\n        }\n      } else {\n        result += ch;\n      }\n      i++;\n    }\n    return result;\n  }\n\n  try {\n    const fixed = fixUnescapedQuotes(raw);\n    let parsed = JSON.parse(fixed);\n    if (Array.isArray(parsed.businessRules)) {\n      parsed.businessRules = parsed.businessRules.map((r,i) => ({\n        code:     r.code     || `BR-${String(i+1).padStart(3,'0')}`,\n        category: r.category || 'validation',\n        text:     r.text     || ''\n      }));\n    }\n    return { success: true, data: parsed };\n  } catch(e2) {\n    // Last resort: extract rules manually using regex on the text fields\n    const rules = [];\n    const rulePattern = /\"code\"\\s*:\\s*\"([^\"]+)\"[^}]*\"category\"\\s*:\\s*\"([^\"]+)\"[^}]*\"text\"\\s*:\\s*\"([\\s\\S]*?)\"\\s*[,\\}]/g;\n    let match;\n    let i = 0;\n    while ((match = rulePattern.exec(raw)) !== null) {\n      i++;\n      rules.push({\n        code:     match[1] || `BR-${String(i).padStart(3,'0')}`,\n        category: match[2] || 'validation',\n        text:     match[3] || ''\n      });\n    }\n    if (rules.length > 0) {\n      return { success: true, data: { businessRules: rules } };\n    }\n    return { success: false, error: e1.message + ' | ' + raw.substring(0,300), data: null };\n  }\n}"
+      },
+      "id": "565b0ca7-baaf-4b04-ade9-40bafcff0971",
+      "name": "Response Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "18b8a600-0350-4853-b5a4-29dcbee1428a",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return { success: false, error: ($json.error?.message || $json.message || 'AI Agent failed'), data: null };"
+      },
+      "id": "43935473-eb28-481b-9310-65143e369e04",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "4e8dbdc2-7418-4651-89b9-1a0ff467fc6e",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        208
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Parser": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Output": {
+      "main": [
+        [
+          {
+            "node": "Response Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "pinData": {},
+  "meta": null,
+  "active": false
+}

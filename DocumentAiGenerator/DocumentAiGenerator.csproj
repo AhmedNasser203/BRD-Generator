@@ -14,15 +14,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Remove="Controllers\DocumentController.cs" />
-    <Compile Remove="Controllers\DocumentTypeManagementController.cs" />
-    <Compile Remove="Program - Copy.cs" />
-    <Compile Remove="Services\AgentService.cs" />
-    <Compile Remove="Services\ChatCleanupService.cs" />
-    <Compile Remove="Services\SessionService.cs" />
-    <!-- SignalR removed (005) — replaced with SSE -->
-    <Compile Remove="Hubs\ChatHub.cs" />
-    <Compile Remove="Extensions\SignalRExtensions.cs" />
+    <!-- The excluded sources were deleted; SignalR was replaced by SSE in 005. -->
   </ItemGroup>
 
 

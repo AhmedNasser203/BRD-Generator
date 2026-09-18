@@ -137,10 +137,10 @@ namespace DocumentAiGenerator.Services
                     throw new InvalidOperationException("Session not found");
                 }
 
-                //  معالجة وتحسين محتوى الوثيقة بالذكاء الاصطناعي
-
-                var aiResult = await _generatedDocumentService.ProcessAndEnhanceDocumentFieldsAsync(sessionId);
-                if (aiResult)
+                // The document is assembled from the stored values. Re-running every field through the AI here took
+                // minutes and overwrote drafted and analyst-edited content with unreviewed rewrites.
+                var built = await _generatedDocumentService.BuildDocumentContentAsync(sessionId);
+                if (built)
                 {
                     GeneratedDocument document = await _generatedDocumentService.GetDocumentBySessionIdAsync(sessionId);
                     if (document == null)
@@ -522,20 +522,35 @@ namespace DocumentAiGenerator.Services
                     throw new InvalidOperationException("Document record not found for session.");
                 }
 
+                // 006: an agent draft re-saved with the same content keeps its agent source. The editor stores tables and
+                // lists as JSON where the builder wrote Markdown, so the strings differ even when nothing was edited.
+                var existingFields = await _generatedDocumentRepository.GetFieldsBySectionAsync(sessionId, sectionId);
+                var unchangedAgentFieldIds = existingFields
+                    .Where(f => f.ValueSource == FieldValueSources.Agent
+                        && fieldValues.TryGetValue(f.FieldId, out var submitted)
+                        && global::DocumentAiGenerator.Services.FieldContentComparer.AreEquivalent(f.FieldValue, submitted))
+                    .Select(f => f.FieldId)
+                    .ToHashSet();
+
                 // Upsert all field values for the section
                 var fieldIdMap = await _generatedDocumentRepository.SaveSectionFieldsAsync(
-                    sessionId, sectionId, document.Id, fieldValues);
+                    sessionId, sectionId, document.Id, fieldValues, unchangedAgentFieldIds);
 
                 // Mark section complete and advance wizard position — single DB round trip
                 var state = await _wizardStateService.CompleteSectionAndAdvanceAsync(sessionId, sectionId);
 
                 // Fire-and-forget AI processing (fetch session info + saved fields in parallel)
-                var savedFieldsResult = await _generatedDocumentRepository.GetFieldsBySectionAsync(sessionId, sectionId);
                 var session = await _sessionRepository.GetSessionAsync(sessionId, userId);
-                var savedFields = savedFieldsResult.ToList();
-                _backgroundAiProcessor.ProcessSectionFieldsAsync(
-                    sessionId, sectionId, savedFields, userId,
-                    session?.ProjectName, null);
+                // 006: conversation sessions refine content through the section chat. Background enrichment there would
+                // rewrite drafted tables into shapes the editor and the Word export cannot read.
+                if (session?.CreationMode != SessionCreationModes.Conversation)
+                {
+                    var savedFieldsResult = await _generatedDocumentRepository.GetFieldsBySectionAsync(sessionId, sectionId);
+                    var savedFields = savedFieldsResult.Where(f => f.ValueSource != FieldValueSources.Agent).ToList();
+                    _backgroundAiProcessor.ProcessSectionFieldsAsync(
+                        sessionId, sectionId, savedFields, userId,
+                        session?.ProjectName, null);
+                }
 
                 return state;
             }
@@ -582,6 +597,9 @@ namespace DocumentAiGenerator.Services
                         IsRequired = f.IsRequired,
                         SortOrder = f.SortOrder,
                         Prompt = f.Prompt,
+                        EnhancedPrompt = f.EnhancedPrompt,
+                        ExampleOutput = f.ExampleOutput,
+                        OutputFormat = f.OutputFormat,
                         PlaceholderText = f.PlaceholderText,
                         HelpText = f.HelpText,
                         DefaultValue = f.DefaultValue,

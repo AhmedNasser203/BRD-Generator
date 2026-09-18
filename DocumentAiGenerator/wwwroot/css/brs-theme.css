@@ -1,0 +1,231 @@
+/* wwwroot/css/brs-theme.css — visual identity layer.
+   Loaded after styles.css and gathering-chat.css so it wins on source order without editing
+   a 7,400-line stylesheet. Everything here is token-level: the chrome already reads var(--…),
+   so retinting the tokens reaches the header, sidebar, rail and chat surfaces at once.
+
+   Direction: the product's output is a formal Saudi government requirements document, so the
+   workspace is dressed as that document's drafting table — ink navy, paper, hairline rules —
+   rather than as a generic SaaS console. */
+
+/* ── Tokens ─────────────────────────────────────────────────────────────── */
+:root {
+    /* Ink navy is the sibling of the DOCX header fill (1E1E5C), so the editor and the
+       generated file read as one artifact. */
+    --brs-ink:        #16204a;
+    --brs-ink-soft:   #2c3a6b;
+    --brs-paper:      #faf9f6;   /* cool off-white — deliberately not the #f4f1ea cream */
+    --brs-surface:    #ffffff;
+    --brs-rule:       #d9d5cc;
+    --brs-rule-soft:  #e8e5de;
+    --brs-accent:     #0f6f6c;   /* wet-ink teal: links, primary actions */
+    --brs-accent-dim: #0c5a57;
+    --brs-brass:      #8a5a00;   /* reserved for "needs your confirmation" */
+    --brs-muted:      #6a7180;
+
+    /* Retint the existing palette. Names stay; only the values change. */
+    --primary-color:   #0f6f6c;
+    --primary-hover:   #0c5a57;
+    --primary-active:  #094543;
+    --secondary-color: #16204a;
+    --secondary-hover: #2c3a6b;
+    --secondary-active:#0f1734;
+    --accent-color:    #8a5a00;
+    --accent-hover:    #6d4700;
+
+    --text-primary:   #16204a;
+    --text-secondary: #3f4657;
+    --text-muted:     #6a7180;
+    --text-inverse:   #ffffff;
+
+    --bg-primary:     #ffffff;
+    --bg-secondary:   #faf9f6;
+    --bg-tertiary:    #f3f1ea;
+    --bg-quaternary:  #e8e5de;
+    --bg-gradient:    linear-gradient(135deg, #16204a 0%, #2c3a6b 100%);
+
+    --border-primary:   #d9d5cc;
+    --border-secondary: #c6c1b6;
+
+    --success-color: #0f6f6c;
+    --success-bg:    #e6f2f1;
+    --success-border:#bfdedc;
+    --warning-color: #8a5a00;
+    --warning-bg:    #f7f0e0;
+    --warning-border:#e6d5ae;
+
+    /* The rail's status icons read these; they were never defined, so they fell back to blue. */
+    --info-color: #0f6f6c;
+    --info-bg:    #e6f2f1;
+    --info-border:#bfdedc;
+
+    /* Sidebar tokens (second :root in styles.css) */
+    --sb-bg:         #f5f3ee;
+    --sb-border:     #ded9d0;
+    --sb-text:       #16204a;
+    --sb-text-muted: #6a7180;
+    --sb-hover:      #ebe7df;
+    --sb-active:     #e0dbd1;
+    --sb-accent:     #0f6f6c;
+
+    /* Arabic first: a Kufi display face against a humanist text face. */
+    --font-family-base: 'IBM Plex Sans Arabic', 'Segoe UI', system-ui, sans-serif;
+    --font-family-display: 'Noto Kufi Arabic', 'IBM Plex Sans Arabic', system-ui, sans-serif;
+}
+
+/* ── Base ───────────────────────────────────────────────────────────────── */
+/* styles.css declares body twice; the later one paints a blue-grey gradient over the app
+   and pins a Latin-only stack. Both are replaced here. */
+body {
+    font-family: var(--font-family-base);
+    background: var(--brs-paper);
+    color: var(--text-primary);
+}
+
+h1, h2, h3, h4, h5, h6,
+.app-header-brand,
+.gc-project,
+.modal-title {
+    font-family: var(--font-family-display);
+    letter-spacing: -0.01em;
+}
+
+/* Arabic prose needs more leading than the Latin default. */
+p, .gc-bubble, .field-help, textarea, .preview-document-content {
+    line-height: 1.75;
+}
+
+/* Keep reading measure short enough to scan. */
+.preview-document-content p,
+.gc-bubble {
+    max-width: 72ch;
+}
+
+/* ── Header ─────────────────────────────────────────────────────────────── */
+.app-header {
+    background: var(--brs-surface);
+    border-bottom: 1px solid var(--brs-rule);
+    box-shadow: none;
+}
+
+.app-header-brand { color: var(--brs-ink); }
+.app-header-brand:hover { color: var(--brs-accent); }
+
+/* ── Section ledger: the one place that carries emphasis ────────────────── */
+/* Status is real information (قيد النقاش / جاهز للبناء / جاهز للمراجعة), so it is encoded
+   as a spine on the inline-start edge rather than decorated with colour alone. */
+.section-item,
+.gc-section-item {
+    position: relative;
+    border-radius: 0;
+    border-inline-start: 3px solid transparent;
+    background: transparent;
+    transition: background-color .12s ease, border-color .12s ease;
+}
+
+.section-item:hover,
+.gc-section-item:hover { background: var(--sb-hover); }
+
+.section-item.active,
+.gc-section-item.active {
+    background: var(--brs-surface);
+    border-inline-start-color: var(--brs-accent);
+}
+
+.section-item.complete,
+.gc-section-item[data-status="built"] { border-inline-start-color: var(--brs-ink); }
+
+.section-item.in_progress,
+.gc-section-item[data-status="ready"] { border-inline-start-color: var(--brs-accent); }
+
+.gc-section-item[data-status="gathering"] { border-inline-start-color: var(--brs-brass); }
+
+/* ── Surfaces: flat, separated by rules rather than shadows ─────────────── */
+#gatheringContainer,
+.nd-mode-card,
+.field-wrapper,
+.section-summary-card {
+    box-shadow: none;
+}
+
+#gatheringContainer {
+    border-color: var(--brs-rule);
+    border-radius: 10px;
+}
+
+.btn-check:checked + .nd-mode-card {
+    border-color: var(--brs-accent);
+    box-shadow: 0 0 0 3px rgba(15, 111, 108, .12);
+}
+
+/* ── Completion dashboard ───────────────────────────────────────────────── */
+/* The markup uses Bootstrap's colour utilities directly, so tokens cannot reach them.
+   Scoped to the dashboard: retinting bg-success globally would also repaint toasts,
+   badges and buttons elsewhere in the app. */
+.completeness-dashboard .progress {
+    background: var(--brs-rule-soft);
+    border-radius: 0;
+}
+
+.completeness-dashboard .progress-bar.bg-success { background-color: var(--brs-ink) !important; }
+.completeness-dashboard .progress-bar.bg-warning { background-color: var(--brs-accent) !important; }
+
+.completeness-dashboard .badge.bg-success   { background-color: var(--brs-ink) !important; }
+.completeness-dashboard .badge.bg-warning   { background-color: var(--brs-brass) !important; color: #fff !important; }
+.completeness-dashboard .badge.bg-secondary { background-color: var(--brs-muted) !important; }
+
+.completeness-dashboard .text-success { color: var(--brs-ink) !important; }
+.completeness-dashboard .text-warning { color: var(--brs-accent) !important; }
+
+/* ── Tables mirror the generated DOCX, so the editor previews the artifact ─ */
+.preview-document-content table,
+.table-input-component table,
+.structured-table {
+    border-collapse: collapse;
+    width: 100%;
+}
+
+.preview-document-content table th,
+.table-input-component table thead th,
+.structured-table thead th {
+    background: var(--brs-ink);
+    color: #fff;
+    font-family: var(--font-family-display);
+    font-weight: 500;
+    border: 1px solid var(--brs-ink);
+}
+
+.preview-document-content table td,
+.table-input-component table td,
+.structured-table td {
+    border: 1px solid var(--brs-rule);
+}
+
+/* ── Chat: the expert's question is the thing to answer ─────────────────── */
+.gc-bubble-assistant,
+.gc-msg.assistant .gc-bubble {
+    background: var(--brs-surface);
+    border: 1px solid var(--brs-rule-soft);
+}
+
+.gc-bubble-user,
+.gc-msg.user .gc-bubble {
+    background: var(--brs-ink);
+    color: #fff;
+}
+
+/* Open points are the analyst's to confirm — the one brass moment in the UI. */
+.gc-open-points,
+.gc-openpoints {
+    border-inline-start: 3px solid var(--brs-brass);
+    background: var(--warning-bg);
+}
+
+/* ── Focus: visible, and in the accent rather than the browser default ──── */
+:focus-visible {
+    outline: 2px solid var(--brs-accent);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    * { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}

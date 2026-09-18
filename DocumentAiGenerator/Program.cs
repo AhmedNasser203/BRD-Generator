@@ -57,6 +57,12 @@ builder.Services.AddSingleton<SseConnectionManager>();
 // ---------------------------------------------------------------------------
 
 var configuration = builder.Configuration;
+
+// Syncfusion renders the PDF export. Without a registered key every page carries a trial-version watermark.
+// Keep the key out of source control: user secrets or the Syncfusion__LicenseKey environment variable.
+var syncfusionLicenseKey = configuration["Syncfusion:LicenseKey"];
+if (!string.IsNullOrWhiteSpace(syncfusionLicenseKey))
+    Syncfusion.Licensing.SyncfusionLicenseProvider.RegisterLicense(syncfusionLicenseKey);
 var connectionString = configuration.GetConnectionString("DynamicDocumentsAssistant");
 
 builder.Services.AddScoped<IDbConnection>(_ => new SqlConnection(connectionString));
@@ -98,7 +104,6 @@ builder.Services.AddScoped<IEncryptionService, EncryptionService>();
 // ---------------------------------------------------------------------------
 
 builder.Logging.AddFilter("MultiAiAgentsApp.Services", LogLevel.Information);
-builder.Logging.AddFilter("MultiAiAgentsApp.Hubs.ChatHub", LogLevel.Information);
 
 // ---------------------------------------------------------------------------
 // Repositories
@@ -176,6 +181,19 @@ builder.Services.AddScoped<BackgroundAiProcessor>();
 builder.Services.AddScoped<IDocumentImportService, BrsImportService>();
 builder.Services.AddScoped<BrsQualityAuditService>();
 builder.Services.AddScoped<BrsExportService>();
+
+// ---------------------------------------------------------------------------
+// 006 - Conversational BRS builder (n8n gathering agent → section wizard)
+// ---------------------------------------------------------------------------
+
+builder.Services.Configure<ConversationAgentSettings>(configuration.GetSection("ConversationAgent"));
+builder.Services.AddSingleton<ConversationSessionGate>();
+builder.Services.AddScoped<ConversationRepository>(p =>
+    new ConversationRepository(connectionString, p.GetRequiredService<ILogger<ConversationRepository>>()));
+builder.Services.AddScoped<ConversationService>();
+builder.Services.AddScoped<SectionBuildProcessor>();
+builder.Services.AddScoped<UseCaseAgentRunner>();
+builder.Services.AddSingleton<QualityReviewProcessor>();
 
 // ---------------------------------------------------------------------------
 // Health Check + Background Jobs

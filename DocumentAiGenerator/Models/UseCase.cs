@@ -255,6 +255,37 @@ public class UcSystemMessageInputDto
 // UC AI Agent request/response models (n8n webhook payloads)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The agents answer with their own key names (code/text/title/type/linkedMessages/linkedFields).
+// These mirror that shape so the values are not silently lost against the editor DTOs, whose names
+// the wizard's own save path keeps using. Binding is case-insensitive, so no attributes are needed.
+
+public class UcBusinessRuleAgentDto
+{
+    public string? Code { get; set; }
+    public string? Category { get; set; }
+    public string? Text { get; set; }
+}
+
+public class UcScreenFieldAgentDto
+{
+    public string? Code { get; set; }
+    public string? Title { get; set; }
+    public string? Type { get; set; }
+    public bool IsMandatory { get; set; }
+    public string? MandatoryType { get; set; }
+    public string? Notes { get; set; }
+    public List<string>? LinkedMessages { get; set; }
+}
+
+public class UcSystemMessageAgentDto
+{
+    public string? Code { get; set; }
+    public string? Text { get; set; }
+    public string? Type { get; set; }
+    public string? Channel { get; set; }
+    public List<string>? LinkedFields { get; set; }
+}
+
 /// <summary>Payload for Agent 1 — UC Main Data</summary>
 public class UcMainDataAgentRequest
 {

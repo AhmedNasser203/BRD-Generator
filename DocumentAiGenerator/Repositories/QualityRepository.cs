@@ -45,7 +45,7 @@ namespace DocumentAiGenerator.Repositories
                 using var connection = new SqlConnection(_connectionString);
                 return await connection.ExecuteScalarAsync<int>(sql, new
                 {
-                    SessionId = int.TryParse(score.SessionId, out var sid) ? sid : 0,
+                    score.SessionId,
                     score.VersionNumber,
                     score.OverallScore,
                     score.CompletenessScore,
@@ -75,7 +75,7 @@ namespace DocumentAiGenerator.Repositories
             {
                 using var connection = new SqlConnection(_connectionString);
                 var row = await connection.QueryFirstOrDefaultAsync<dynamic>(sql,
-                    new { SessionId = int.TryParse(sessionId, out var sid) ? sid : 0 });
+                    new { SessionId = sessionId });
 
                 return row == null ? null : MapRow(row, sessionId);
             }
@@ -98,7 +98,7 @@ namespace DocumentAiGenerator.Repositories
                 var row = await connection.QueryFirstOrDefaultAsync<dynamic>(sql,
                     new
                     {
-                        SessionId = int.TryParse(sessionId, out var sid) ? sid : 0,
+                        SessionId = sessionId,
                         VersionNumber = versionNumber
                     });
 

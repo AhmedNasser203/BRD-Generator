@@ -1,0 +1,262 @@
+{
+  "id": "xOsP9Fyq4p2by276",
+  "name": "UC: System Messages",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "uc-system-messages",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "3e4a5fec-45dc-4a9e-914b-1b20e0c7637d",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "uc-system-messages-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\n\nlet ucType = (body.ucType || '').trim();\nif (!ucType) {\n  const title = (body.ucTitle || '').toLowerCase();\n  const actionKw      = ['إلغاء','رفض','موافقة','اعتماد','إغلاق','cancel','reject','approve','close'];\n  const integrationKw = ['استعلام','ربط تلقائي','تكامل تلقائي','api','webhook','batch'];\n  const isAction      = actionKw.some(k => title.includes(k));\n  const isIntegration = integrationKw.some(k => title.includes(k));\n  ucType = isIntegration ? 'integration' : isAction ? 'action-only' : 'screen';\n}\n\nconst ucRole = (body.ucRole || '').trim() || 'المستخدم';\nconst screenFields  = body.screenFields  || [];\nconst businessRules = body.businessRules || [];\n\n// Enrichment from Agent 1 (optional)\nconst mainData = body.mainData || null;\nconst integrationPointsSummary = mainData?.integrationPoints\n  ? `نقاط التكامل: ${mainData.integrationPoints}`\n  : '';\n\nconst screenFieldsSummary = screenFields.length > 0\n  ? screenFields\n      .filter(f => f.type !== 'Button' && f.type !== 'Label')\n      .map(f => `- ${f.code}: ${f.title} (${f.type}, ${f.isMandatory ? 'إلزامي' : 'اختياري'})`)\n      .join('\\n')\n  : '(لا توجد حقول شاشة)';\n\nconst exceptionRulesSummary = businessRules.length > 0\n  ? businessRules\n      .filter(r => r.category === 'exception' || r.category === 'validation')\n      .slice(0, 8)\n      .map(r => `- ${r.code}: ${r.text}`)\n      .join('\\n')\n  : '(لا توجد قواعد استثناء)';\n\nreturn {\n  systemName:              body.systemName   || 'غير محدد',\n  ucTitle:                 body.ucTitle      || '',\n  ucRole,\n  ucType,\n  screenFields,\n  screenFieldsSummary,\n  exceptionRulesSummary,\n  integrationPointsSummary\n};"
+      },
+      "id": "ca81e280-0354-43f6-84ac-4005f8d1a776",
+      "name": "Prepare Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a7df07db-c066-4d19-8d5b-7211f691c410-system",
+              "name": "systemPrompt",
+              "value": "=أنت متخصص في تجربة المستخدم وتصميم رسائل النظام للجهات الحكومية السعودية.\nمهمتك: توليد رسائل النظام المرتبطة بحالة استخدام محددة وربطها بحقول الشاشة.\n\n## السياق\nاسم النظام: {{ $json.systemName }}\nعنوان حالة الاستخدام: {{ $json.ucTitle }}\nالجهة أو المستخدم المسؤول: {{ $json.ucRole }}\nنوع حالة الاستخدام: {{ $json.ucType }}\n{{ $json.integrationPointsSummary }}\n\n## حقول الشاشة الحالية\n{{ $json.screenFieldsSummary }}\n\n## قواعد العمل ذات الصلة\n{{ $json.exceptionRulesSummary }}\n\n## تعليمات الإثراء\n- إذا كانت نقاط التكامل متاحة، أضف رسائل خطأ خاصة بفشل كل نظام تكامل\n- لكل حقل إلزامي في الشاشة يجب أن توجد رسالة خطأ مرتبطة به\n- إذا كانت قواعد الاستثناء متاحة، أضف رسائل تغطي كل استثناء\n\n## فئات الرسائل الإلزامية\n1. رسائل النجاح (1-2): تأكيد اكتمال حالة الاستخدام\n2. رسائل الخطأ (2-4): خطأ في البيانات المدخلة، خطأ في التكامل إن وجد\n3. رسائل التحذير (1-2): تنبيهات قبل إجراء لا رجعة فيه\n4. رسائل المعلومات (1-3): إرشادات للمستخدم أثناء التعبئة\n\n## قواعد الربط\n- في updatedScreenFields أضف كود الرسالة في linkedMessages لكل حقل مرتبط\n- الرسائل العامة لا ترتبط بحقل محدد\n\n## قنوات الإرسال\n- Screen: رسائل تظهر في الواجهة مباشرة\n- Email: إشعارات مهمة بالبريد الإلكتروني\n- SMS: تأكيدات وتنبيهات عاجلة\n\n## قواعد تنسيق JSON إلزامية\n- لا تستخدم رمز • أو أي رمز قائمة داخل قيم JSON\n- لا تستخدم tab character أو أي control character داخل النصوص\n- افصل العناصر داخل النصوص بفاصلة عادية فقط\n- لا تضع أي نص قبل أو بعد JSON\n- لا تستخدم ```json أو ``` في ردك — أرجع JSON مباشرة بدون أي wrapper\n- لا تستخدم علامات اقتباس \" داخل قيم النصوص — إذا أردت الإشارة لاسم حقل استخدم قوسين () أو كلمة \"حقل\" بدلاً من علامات الاقتباس\n\n## تنسيق المخرج — JSON فقط\n{\n  \"systemMessages\": [\n    { \"code\": \"MSG-001\", \"text\": \"نص الرسالة\", \"type\": \"Success|Error|Warning|Info\", \"channel\": \"Screen|Email|SMS\", \"linkedFields\": [\"FLD-001\"] }\n  ],\n  \"updatedScreenFields\": [\n    { \"code\": \"FLD-001\", \"linkedMessages\": [\"MSG-002\"] }\n  ]\n}",
+              "type": "string"
+            },
+            {
+              "id": "a7df07db-c066-4d19-8d5b-7211f691c410-user",
+              "name": "userPrompt",
+              "value": "=قم بتوليد رسائل النظام لحالة الاستخدام: {{ $json.ucTitle }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a7df07db-c066-4d19-8d5b-7211f691c410-prompt",
+      "name": "AI Agent Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({\"model\":\"qwen/qwen3.8-flash\",\"temperature\":0.3,\"max_tokens\":20000,\"reasoning\":{\"enabled\":false } }, { messages: [{ role: 'system', content: $json.systemPrompt }, { role: 'user', content: $json.userPrompt }] })) }}",
+        "options": {
+          "timeout": 170000
+        }
+      },
+      "id": "a7df07db-c066-4d19-8d5b-7211f691c410",
+      "name": "AI Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "goKYOhyxAnIyFMpn",
+          "name": "OpenRouter account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Chat completions → the { output } shape the LangChain agent used to return.\nreturn $input.all().map(item => {\n  const choice = Array.isArray(item.json.choices) ? item.json.choices[0] : null;\n  const content = choice && choice.message ? choice.message.content : '';\n  return { json: { output: typeof content === 'string' ? content : '' } };\n});"
+      },
+      "id": "a7df07db-c066-4d19-8d5b-7211f691c410-output",
+      "name": "AI Agent Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "let raw = $json.output || $json.text || '{}';\nlet parsed;\n\nif (typeof raw === 'object') { parsed = raw; }\nelse {\n  raw = raw.replace(/\\\\n/g,'\\n').replace(/\\\\t/g,' ').replace(/\\\\r/g,'').replace(/\\\\\"/g,'\"');\n  raw = raw.replace(/```json[\\r\\n\\s]*/gi,'').replace(/```[\\r\\n\\s]*/g,'').trim();\n  raw = raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\n\n  function fixUnescapedQuotes(str) {\n    let result = '', inString = false, i = 0;\n    while (i < str.length) {\n      const ch = str[i], prev = i > 0 ? str[i-1] : '';\n      if (ch === '\"' && prev !== '\\\\') {\n        if (!inString) { inString = true; result += ch; }\n        else {\n          let j = i+1; while(j < str.length && str[j]===' ') j++;\n          const next = str[j] || '';\n          if (next===':'||next===','||next==='}'||next===']') { inString=false; result+=ch; }\n          else result += '\\\\\"';\n        }\n      } else result += ch;\n      i++;\n    }\n    return result;\n  }\n\n  try { parsed = JSON.parse(raw); }\n  catch(e) {\n    try { parsed = JSON.parse(fixUnescapedQuotes(raw)); }\n    catch(e2) {\n      const s = raw.indexOf('{'), e2i = raw.lastIndexOf('}');\n      if (s >= 0 && e2i > s) {\n        try { parsed = JSON.parse(fixUnescapedQuotes(raw.substring(s,e2i+1))); } catch {}\n      }\n      if (!parsed) return { success: false, error: 'Parse failed: '+raw.substring(0,300), data: null };\n    }\n  }\n}\n\n// Normalize messages\nif (Array.isArray(parsed.systemMessages)) {\n  parsed.systemMessages = parsed.systemMessages.map((m,i) => ({\n    code:         m.code         || `MSG-${String(i+1).padStart(3,'0')}`,\n    text:         m.text         || '',\n    type:         m.type         || 'Info',\n    channel:      m.channel      || 'Screen',\n    linkedFields: m.linkedFields || []\n  }));\n}\nif (!Array.isArray(parsed.updatedScreenFields)) parsed.updatedScreenFields = [];\n\n// Merge linkedMessages back into screenFields\nconst originalFields = $('Prepare Input').first().json.screenFields || [];\nconst mergedFields = originalFields.map(f => {\n  const upd = parsed.updatedScreenFields.find(u => u.code === f.code);\n  return upd ? { ...f, linkedMessages: upd.linkedMessages || [] } : { ...f, linkedMessages: f.linkedMessages || [] };\n});\n\n// Derive linkedFields on each message from mergedFields.linkedMessages\n// Build reverse map: msgCode -> [fieldCodes]\nconst msgToFields = {};\nfor (const f of mergedFields) {\n  for (const msgCode of (f.linkedMessages || [])) {\n    if (!msgToFields[msgCode]) msgToFields[msgCode] = [];\n    msgToFields[msgCode].push(f.code);\n  }\n}\n\n// Apply reverse map to messages — merge with any linkedFields the model already provided\nconst finalMessages = parsed.systemMessages.map(m => {\n  const derivedFields = msgToFields[m.code] || [];\n  const existingFields = m.linkedFields || [];\n  // Union of both, deduplicated\n  const allFields = [...new Set([...existingFields, ...derivedFields])];\n  return { ...m, linkedFields: allFields };\n});\n\nreturn {\n  success: true,\n  data: {\n    systemMessages: finalMessages,\n    screenFields:   mergedFields\n  }\n};"
+      },
+      "id": "8ee2bcb9-2433-42ad-bebb-2900e3c5272d",
+      "name": "Response Parser",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "838c68e5-0254-449d-a9b2-53f70d55175d",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return { success: false, error: ($json.error?.message || $json.message || 'AI Agent failed'), data: null };"
+      },
+      "id": "d94d7596-4488-4db2-934b-c37178f5e154",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b605ac51-5a38-4495-9853-f4a3b9272c76",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        208
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Prepare Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Input": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "AI Agent Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Parser": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent Output": {
+      "main": [
+        [
+          {
+            "node": "Response Parser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "pinData": {},
+  "meta": null,
+  "active": false
+}

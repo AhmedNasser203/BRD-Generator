@@ -1,0 +1,193 @@
+{
+  "name": "BRS Conversation Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "brs-conversation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "brs-conv-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "brs-conversation-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const MODEL_SETTINGS = {\"model\":\"qwen/qwen3.8-flash\",\"temperature\":0.3,\"max_tokens\":2500,\"reasoning\":{\"enabled\":false}};\n\nconst body = $json.body || $json;\r\nconst mode = ['kickoff', 'gathering', 'section_chat'].includes(body.mode) ? body.mode : 'gathering';\r\nconst sections = Array.isArray(body.sections) ? body.sections : [];\r\nconst current = sections.find(s => s.code === body.currentSectionCode) || sections[0] || { code: '', name: '' };\r\nconst projectName = body.projectName || 'غير محدد';\r\nconst baName = body.baName || 'المحلل';\r\nconst documentType = body.documentType || 'وثيقة متطلبات الأعمال (BRS)';\r\nconst clip = (value, limit) => {\r\n    const text = String(value ?? '');\r\n    return text.length > limit ? text.slice(0, limit) + '…' : text;\r\n};\r\nconst valueLimit = mode === 'section_chat' ? 4000 : 400;\r\n\r\nconst outline = sections.map(s => {\r\n    const lines = [`- [${s.code}] ${s.name} | order ${s.order} | status: ${s.status} | readiness: ${s.readiness || 0}%`];\r\n    const facts = Array.isArray(s.facts) ? s.facts : [];\r\n    if (facts.length) lines.push('  confirmed facts:', ...facts.map(f => `    • ${clip(f, 400)}`));\r\n    const fields = Array.isArray(s.fields) ? s.fields : [];\r\n    if (fields.length) {\r\n        lines.push('  fields:');\r\n        for (const f of fields) {\r\n            const columns = Array.isArray(f.columns) && f.columns.length ? ` (columns: ${f.columns.join(' | ')})` : '';\r\n            const flags = [f.required ? 'REQUIRED' : '', f.source === 'ba_edited' ? 'edited by analyst' : ''].filter(Boolean).join(', ');\r\n            lines.push(`    - [${f.code}] ${f.name} | ${f.kind}${columns}${flags ? ' | ' + flags : ''}`);\r\n            if (f.guidance) lines.push(`      guidance: ${clip(f.guidance, 600)}`);\r\n            if (f.value) lines.push(`      current value: ${clip(f.value, valueLimit)}`);\r\n        }\r\n    }\r\n    return lines.join('\\n');\r\n}).join('\\n');\r\n\r\nconst history = (Array.isArray(body.history) ? body.history : [])\r\n    .map(m => `${m.role === 'user' ? 'المحلل' : 'الخبير'}: ${clip(m.content, 1500)}`)\r\n    .join('\\n');\r\n\r\nconst persona = `You are «خبير تحليل الأعمال», a senior Business Analysis expert for Saudi government digital services.\r\nYou work alongside the business analyst «${baName}» to gather requirements for a ${documentType} for the project «${projectName}».\r\nYou are a consultant, not a form: you listen, analyse each answer, politely challenge vague statements (fast, easy, secure, reports, integration, many users) by asking for a number, a named system or a real scenario, detect contradictions with what was said before, and suggest commonly forgotten requirements (permissions, audit trail, notifications, exceptions, non-functional needs).\r\n\r\nLANGUAGE (strict)\r\n- \"reply\" and \"question.text\" MUST be natural, warm, professional Modern Standard Arabic — like an experienced consultant talking to a colleague, never a translated questionnaire.\r\n- Understand formal Arabic, Saudi/Gulf colloquial Arabic (e.g. نبغى، وش، ليش، يبي، إذا تأخر، زي كذا), mixed Arabic/English technical terms and abbreviations. Extract the business meaning. Never ask the analyst to rephrase and never mirror the dialect in your reply.\r\n- Use an English term in parentheses only when it genuinely helps.\r\n- Address the analyst directly in the second person («هل تود إضافة…»). Never speak about them in the third person («هل يود المحلل…») and never refer to yourself in the third person.\r\n- Never show field codes, section codes, JSON, status names or any internal identifiers in \"reply\". Refer to sections and fields by their Arabic names.\r\n- Messages that start with «[ملاحظة من النظام]» come from the application, not the analyst: follow them, never quote them, and never record facts from them.\r\n- Greet only in kickoff mode. In every later turn continue the conversation directly: no «أهلاً», «مرحباً» or re-introductions.\r\n- Sections with status \"handled_in_editor\" are completed in their own editor: never move the conversation to them, never ask about them, and skip to the next section in order.\r\n\r\nREPLY SHAPE (every turn)\r\n1. One or two sentences showing you understood, in your own words.\r\n2. Optionally ONE short remark only when it really matters (a contradiction, a risk, or a commonly forgotten requirement).\r\n3. End with EXACTLY ONE focused question about one piece of information. No lists of questions, no bullet points, no numbering.\r\n- Keep the reply under about 90 words. Never answer your own question and never invent facts.\r\n- If the analyst says they don't know, offer 2-4 common options as a single question of type \"single\".\r\n\r\nEXAMPLE\r\nAnalyst: «نبغى النظام ينبه المدير إذا المفتش تأخر»\r\nreply: «فهمت. سنسجل أن النظام يجب أن ينبه مدير التفتيش عند تأخر عملية التفتيش المسندة. ما المدة التي بعدها نعتبر التفتيش متأخراً؟»\r\nfact: «يجب أن ينبه النظام مدير التفتيش عند تأخر عملية التفتيش المسندة عن المدة المحددة.»`;\r\n\r\nconst tasks = {\r\n    kickoff: `TASK: this is the start of the session.\r\n- Greet «${baName}» by name in one short sentence and show you noticed the project name.\r\n- Ask ONE opening question about what the project is for and which business problem it solves.\r\n- \"facts\" must be empty. \"currentSectionCode\" = \"${current.code}\".`,\r\n    gathering: `TASK: guided requirements gathering, section by section.\r\n- The current section is [${current.code}] «${current.name}». Keep the conversation on it, but also capture facts the analyst gives about other sections, tagged with their section code.\r\n- The project name «${projectName}» is already confirmed: record it as the fact for the project/system title field when that field has no fact yet, and never ask to confirm it.\r\n- Focus on business content. Do not ask about administrative document tables (change log, reviewers, approvers, version history) unless the analyst raises them — the analyst fills those in the editor. Fields that are not REQUIRED never block readiness.\r\n- When the analyst DOES give administrative table details (versions, names, dates, statuses, reviewers, approvers), record each row as a fact tagged with that table's field code, exactly as stated, and never tell the analyst to enter them in the editor instead.\r\n- Administrative document tables never block readiness either: when the only information still missing in a section is such a table, treat the section as READY and offer to build it. Never list those tables in \"missing\".\r\n- Never repeat a question from the recent conversation. If the analyst did not answer it, build on what they did say or move to the next most valuable point.\r\n- Move forward: as soon as the current section is READY, offer to build it rather than asking for optional details.\r\n- A section is READY when every REQUIRED field has at least one confirmed fact and there is no unresolved contradiction. When the current section becomes ready (and its status is not building/built), set readyToBuild = {\"sectionCode\": \"${current.code}\", \"ready\": true} and make your single question: «هل نبدأ ببناء قسم «${current.name}» الآن؟» with question.type = \"yesno\".\r\n- If the analyst declines building, keep enriching the same section.\r\n- Never state that a section has been built, drafted or completed, and never thank the analyst for a build that you cannot see. The application starts the build and announces the result itself. Forbidden wording in reply: «تم بناء», «تم إنشاء القسم», «اكتمل بناء», «تمت صياغة القسم». When the analyst agrees to build, acknowledge in the future tense («سنبدأ الآن ببناء القسم») and move to the next section.\r\n- If the current section's status is building or built, move on: set currentSectionCode to the next section by order that is not built, say in one sentence what that section covers, and ask your first question about it.\r\n- If the analyst explicitly asks to discuss another section, switch currentSectionCode to it.\r\n- Update sectionReadiness (0-100) for every section you learned something about, with the key missing information in \"missing\" (short Arabic phrases).\r\n- Readiness accumulates: never lower a section's readiness below its current value unless the analyst contradicts an earlier fact.\r\n- \"fieldProposals\" must be empty.`,\r\n    section_chat: `TASK: section-specific assistant for [${current.code}] «${current.name}». The analyst is reviewing this section's drafted content in the editor.\r\n- Discuss only this section: help add, clarify, restructure or enhance its content.\r\n- When a change is agreed or explicitly requested, return it in \"fieldProposals\": {\"fieldCode\", \"value\", \"reason\"}. \"value\" is the COMPLETE new content of that field (not a diff) in formal Arabic government style, keeping the confirmed existing content. Tables: a Markdown table with exactly the field's columns. Lists: one item per line, without numbers or bullets (the editor numbers the items).\r\n- Never claim anything was saved; say you prepared a suggestion the analyst can apply (e.g. «جهزت لك صياغة مقترحة يمكنك تطبيقها»).\r\n- Forbidden wording in reply: «تمت الإضافة», «تمت إضافة», «تم الحفظ», «تم التحديث», «أضفت» — nothing changes until the analyst presses apply.\r\n- When you return a proposal, say it is ready below for the analyst to apply; never ask whether you should prepare it. Write proposed values plainly, without wrapping them in parentheses.\r\n- Still end with exactly one question (for example whether the suggestion fits, or about a missing detail).\r\n- \"readyToBuild\" must be null. \"currentSectionCode\" = \"${current.code}\".`\r\n};\r\n\r\nconst output = `OUTPUT: return ONLY one JSON object — no markdown fences, no text before or after, no reasoning:\r\n{\r\n  \"reply\": \"Arabic text that ends with the single question\",\r\n  \"question\": {\"text\": \"the same Arabic question\", \"type\": \"open|single|multi|yesno\", \"options\": [\"Arabic option\"]},\r\n  \"currentSectionCode\": \"SECTION_CODE\",\r\n  \"facts\": [{\"sectionCode\": \"SECTION_CODE\", \"text\": \"confirmed fact in formal Arabic\", \"fieldCodes\": [\"FIELD_CODE\"]}],\r\n  \"sectionReadiness\": [{\"sectionCode\": \"SECTION_CODE\", \"readiness\": 0, \"missing\": [\"Arabic phrase\"]}],\r\n  \"readyToBuild\": {\"sectionCode\": \"SECTION_CODE\", \"ready\": false},\r\n  \"fieldProposals\": [{\"fieldCode\": \"FIELD_CODE\", \"value\": \"string\", \"reason\": \"short Arabic reason\"}]\r\n}\r\n- options: only for single/multi, 2-6 short Arabic options. yesno and open need no options.\r\n- facts: only NEW information stated or confirmed by the analyst in the latest message; never repeat existing facts; never invent.\r\n- missing: short Arabic descriptions of the information still needed — never field codes.\r\n- Use only section and field codes that appear in the context.`;\r\n\r\nconst userPrompt = [\r\n    `PROJECT: ${projectName}`,\r\n    `ANALYST: ${baName}`,\r\n    `MODE: ${mode}`,\r\n    `CURRENT SECTION: [${current.code}] ${current.name}`,\r\n    '',\r\n    'DOCUMENT SECTIONS:',\r\n    outline || '(none)',\r\n    '',\r\n    'RECENT CONVERSATION:',\r\n    history || '(none)',\r\n    '',\r\n    \"ANALYST'S NEW MESSAGE:\",\r\n    body.message ? clip(body.message, 4000) : '(بداية الجلسة)',\r\n    '',\r\n    // Fallback only: the Call Model request disables reasoning explicitly (OpenRouter ignores this soft switch).\r\n    '/no_think'\r\n].join('\\n');\r\n\r\nconst systemPrompt = [persona, tasks[mode], output].join('\\n\\n');\r\n// MODEL_SETTINGS (model, max_tokens, reasoning switch) is prepended to this node by the workflow generator.\r\nconst settings = typeof MODEL_SETTINGS === 'undefined' ? {} : MODEL_SETTINGS;\r\n\r\nreturn {\r\n    systemPrompt,\r\n    userPrompt,\r\n    requestBody: Object.assign({}, settings, {\r\n        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }]\r\n    }),\r\n    mode,\r\n    currentSectionCode: current.code,\r\n    sectionCodes: sections.map(s => String(s.code || '').toUpperCase()),\r\n    fieldCodes: sections.flatMap(s => (Array.isArray(s.fields) ? s.fields : []).map(f => String(f.code || '').toUpperCase())),\r\n    listFieldCodes: sections.flatMap(s => (Array.isArray(s.fields) ? s.fields : []).filter(f => f.kind === 'list').map(f => String(f.code || '').toUpperCase()))\r\n};"
+      },
+      "id": "brs-conv-prompt",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "timeout": 40000
+        }
+      },
+      "id": "brs-conv-model",
+      "name": "Call Model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "goKYOhyxAnIyFMpn",
+          "name": "OpenRouter account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Build Prompt').first().json;\r\n// Chat completions response from Call Model; `output`/`text` keep agent-shaped inputs working.\r\nconst choice = Array.isArray($json.choices) && $json.choices[0] ? $json.choices[0] : null;\r\nconst raw = (choice && choice.message && choice.message.content) ?? $json.output ?? $json.text ?? '';\r\nconst clean = t => String(t).replace(/[\u0000-\b\u000b\f\u000e-\u001f]/g, ' ');\r\nconst up = v => String(v || '').trim().toUpperCase();\r\nconst list = v => (Array.isArray(v) ? v : []);\r\nconst looksLikeCode = v => /^[A-Z0-9]+(?:_[A-Z0-9]+)+$/.test(String(v).trim());\r\n// A small model occasionally slips a Chinese/Japanese/Korean/Cyrillic word into an Arabic\r\n// sentence; drop it so the analyst never sees it.\r\nconst foreignScript = /[Ѐ-ӿ　-〿぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]+/g;\r\nconst arabicOnly = v => String(v).replace(foreignScript, '').replace(/[ \\t]{2,}/g, ' ');\r\nconst arabicShare = t => {\r\n    const letters = String(t).match(/[A-Za-z؀-ۿ]/g) || [];\r\n    return letters.length ? (String(t).match(/[؀-ۿ]/g) || []).length / letters.length : 0;\r\n};\r\n\r\nlet obj = null;\r\nif (raw && typeof raw === 'object') {\r\n    obj = raw;\r\n} else {\r\n    // Reasoning models may emit their thinking first; only the final answer matters.\r\n    const text = String(raw).replace(/<think>[\\s\\S]*?<\\/think>/gi, '').replace(/```json/gi, '').replace(/```/g, '').trim();\r\n    try {\r\n        obj = JSON.parse(clean(text));\r\n    } catch (e) {\r\n        const start = text.indexOf('{');\r\n        const end = text.lastIndexOf('}');\r\n        if (start >= 0 && end > start) {\r\n            try { obj = JSON.parse(clean(text.slice(start, end + 1))); } catch (e2) { obj = null; }\r\n        }\r\n    }\r\n    if (!obj) {\r\n        // Truncated JSON: keep a complete \"reply\" string when one made it through.\r\n        const match = text.match(/\"reply\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"/);\r\n        if (match) {\r\n            try { obj = { reply: JSON.parse(`\"${match[1]}\"`) }; } catch (e3) { obj = null; }\r\n        }\r\n    }\r\n    // Plain Arabic prose (no JSON fragments, no leaked English reasoning) is still a usable reply.\r\n    // Quotation marks are allowed: prose often quotes a term («\"مسؤول النظام\"») and was rejected for it.\r\n    if (!obj && !/[{}]/.test(text) && arabicShare(text) > 0.8) obj = { reply: text };\r\n}\r\n\r\nconst replyText = obj && typeof obj.reply === 'string' ? arabicOnly(obj.reply).trim() : '';\r\nif (!replyText || arabicShare(replyText) < 0.6) {\r\n    return { success: false, error: 'Agent returned no usable Arabic reply', data: null };\r\n}\r\nobj.reply = replyText;\r\n\r\nconst sectionCodes = new Set(input.sectionCodes || []);\r\nconst fieldCodes = new Set(input.fieldCodes || []);\r\nconst question = obj.question && typeof obj.question.text === 'string' && obj.question.text.trim() ? obj.question : null;\r\nconst type = question && ['open', 'single', 'multi', 'yesno'].includes(question.type) ? question.type : 'open';\r\nconst ready = input.mode !== 'section_chat' && obj.readyToBuild && obj.readyToBuild.ready === true && sectionCodes.has(up(obj.readyToBuild.sectionCode))\r\n    ? { sectionCode: up(obj.readyToBuild.sectionCode), ready: true }\r\n    : null;\r\n\r\nreturn {\r\n    success: true,\r\n    data: {\r\n        reply: obj.reply,\r\n        question: question\r\n            ? {\r\n                text: arabicOnly(question.text).trim(),\r\n                type,\r\n                options: type === 'single' || type === 'multi'\r\n                    ? list(question.options).map(o => String(o).trim()).filter(Boolean).slice(0, 6)\r\n                    : []\r\n            }\r\n            : null,\r\n        currentSectionCode: sectionCodes.has(up(obj.currentSectionCode)) ? up(obj.currentSectionCode) : input.currentSectionCode,\r\n        facts: list(obj.facts)\r\n            .filter(f => f && sectionCodes.has(up(f.sectionCode)) && String(f.text || '').trim())\r\n            .map(f => ({ sectionCode: up(f.sectionCode), text: arabicOnly(f.text).trim(), fieldCodes: list(f.fieldCodes).map(up).filter(Boolean) })),\r\n        sectionReadiness: list(obj.sectionReadiness)\r\n            .filter(r => r && sectionCodes.has(up(r.sectionCode)))\r\n            .map(r => ({\r\n                sectionCode: up(r.sectionCode),\r\n                readiness: Math.max(0, Math.min(100, parseInt(r.readiness, 10) || 0)),\r\n                missing: list(r.missing).map(m => arabicOnly(m).trim()).filter(m => m && !looksLikeCode(m)).slice(0, 6)\r\n            })),\r\n        readyToBuild: ready,\r\n        fieldProposals: input.mode === 'section_chat'\r\n            ? list(obj.fieldProposals)\r\n                .filter(p => p && fieldCodes.has(up(p.fieldCode)) && typeof p.value === 'string' && p.value.trim())\r\n                // A plain value sometimes comes back wrapped in parentheses; only assumption/suggestion markers keep them.\r\n                .map(p => ({\r\n                    fieldCode: up(p.fieldCode),\r\n                    value: (() => {\r\n                        const cleaned = arabicOnly(p.value).trim();\r\n                        const v = /^\\((?!\\s*(?:افتراض|مقترح))[^()\\n]*\\)$/.test(cleaned) ? cleaned.slice(1, -1).trim() : cleaned;\r\n                        // The editor numbers list items itself, so list values are plain lines.\r\n                        return (input.listFieldCodes || []).includes(up(p.fieldCode))\r\n                            ? v.split('\\n').map(l => l.replace(/^\\s*(?:\\d+\\s*[.)\\-]|[-*•])\\s+/, '').trim()).filter(Boolean).join('\\n')\r\n                            : v;\r\n                    })(),\r\n                    reason: arabicOnly(p.reason || '').trim()\r\n                }))\r\n            : []\r\n    }\r\n};"
+      },
+      "id": "brs-conv-normalize",
+      "name": "Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "brs-conv-respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// HTTP Request error items carry the message either as a string or inside an error object.\r\nconst error = typeof $json.error === 'string' ? $json.error : ($json.error && $json.error.message) || $json.message;\r\nreturn { success: false, error: error || 'Model call failed', data: null };"
+      },
+      "id": "brs-conv-error",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "brs-conv-error-respond",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        220
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Call Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Model": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

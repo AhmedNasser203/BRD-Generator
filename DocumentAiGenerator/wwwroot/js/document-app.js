@@ -110,7 +110,14 @@ class DocumentGeneratorApp {
                     f2.aiProcessingStatus = 2;
                     if (data.contradictions) f2.aiContradictions = JSON.stringify(data.contradictions);
                 }
-                if (data.regenerated) this.renderSectionReadonly(this.currentSectionFields);
+                if (data.regenerated) {
+                    this.renderSectionReadonly(this.currentSectionFields);
+                } else if (f2) {
+                    // The field objects were updated above, but the form still shows the spinner that
+                    // enrichFieldWithAI painted. Repaint so the enhanced text and its accept/reject
+                    // controls actually appear.
+                    this.renderSectionForm(this.currentSectionFields);
+                }
             }
         });
 
@@ -268,265 +275,6 @@ class DocumentGeneratorApp {
         return json;
     }
 
-    // Stubs — SignalR removed, REST mode only
-    async initSignalR() {}
-
-    setupSignalREvents() {
-        // Connection events
-        this.connection.onreconnecting(() => {
-            this.connectionState = 'Reconnecting';
-            this.showConnectionStatus('إعادة الاتصال...', 'warning');
-        });
-
-        this.connection.onreconnected(() => {
-            this.connectionState = 'Connected';
-            this.showConnectionStatus('تم الاتصال', 'success');
-            this.reconnectAttempts = 0;
-            this.loadTemplates();
-        });
-
-        this.connection.onclose((error) => {
-            this.connectionState = 'Disconnected';
-            this.showConnectionStatus('انقطع الاتصال', 'error');
-
-            if (error && error.message && error.message.includes('401')) {
-                window.location.href = '/Auth/Login';
-            }
-        });
-
-        // Document events
-        this.connection.on('TemplatesReceived', (templates) => {
-            this.templates = templates;
-            this.renderTemplates();
-        });
-
-        this.connection.on('SectionsReceived', (data) => {
-            this.sections = data.sections;
-            this.renderSections();
-        });
-
-        this.connection.on('SessionsReceived', (sessions) => {
-            this.sessions = sessions;
-            this.renderSessions();
-            this.renderWelcomeSessions();
-        });
-
-        this.connection.on('SessionStarted', (session) => {
-            this.currentSessionId = session.sessionId;
-            this.showWizardContainer();
-
-            // Initialize Business Process Sub-Wizard (US3 - T023)
-            if (typeof ProcessEditor !== 'undefined') {
-                this.processEditor = new ProcessEditor(this);
-                this.processEditor.initialize(this.currentSessionId);
-            }
-        });
-
-        this.connection.on('SessionProgress', (progress) => {
-            this.eventCount += 1;
-            this.currentProgress = progress;
-            this.updateProgress(progress);
-
-            if (progress.status === 3) { // Completed
-                this.showGenerateButton();
-            }
-        });
-
-        // Dynamic fields events
-        this.connection.on('DynamicFieldsProgress', (dynamicProgress) => {
-            this.dynamicFieldsProgress = dynamicProgress;
-            this.updateDynamicFieldsProgress(dynamicProgress);
-        });
-
-        this.connection.on('DynamicFieldsReceived', (data) => {
-            this.currentDynamicFields = data.dynamicFields;
-            this.renderDynamicFieldsList(data.parentFieldId);
-        });
-
-        this.connection.on('DynamicFieldsReordered', (data) => {
-            this.handleDynamicFieldsReordered(data);
-        });
-
-        this.connection.on('SessionCompleted', (progress) => {
-            this.currentProgress = progress;
-            this.showGenerateButton();
-        });
-
-        this.connection.on('DocumentGenerated', (document) => {
-            this.generatedDocument = document;
-            this.showDocumentPreview(document);
-        });
-
-        this.connection.on('SessionContinued', (session) => {
-            this.currentSessionId = session.sessionId;
-            // T036/T040: reset caches; server sends WizardStateUpdated if this is a wizard session
-            // For legacy sessions (no WizardState), WizardStateUpdated arrives with null → no-op
-            this.sectionFieldValues = {};
-            this.sectionFieldsCache = {};
-            this.currentSectionFields = null;
-            // Note: legacy sessions will receive SessionProgress → updateProgress() handles display
-            // WizardStateUpdated (if sent by server) will call showWizardContainer() via renderWizard()
-        });
-
-        this.connection.on('SessionRenamed', (data) => {
-            this.updateSessionTitle(data.sessionId, data.title);
-        });
-
-        this.connection.on('SessionDeleted', (sessionId) => {
-            this.removeSessionFromUI(sessionId);
-            if (this.currentSessionId === sessionId) {
-                this.resetToWelcome();
-            }
-        });
-
-        this.connection.on('BookmarksReceived', (bookmarks) => {
-            this.bookmarks = bookmarks;
-            this.renderBookmarks();
-        });
-
-        this.connection.on('BookmarkCreated', (bookmark) => {
-            this.bookmarks.push(bookmark);
-            this.renderBookmarks();
-        });
-
-        this.connection.on('BookmarkDeleted', (bookmarkId) => {
-            this.bookmarks = this.bookmarks.filter(b => b.id !== bookmarkId);
-            this.renderBookmarks();
-        });
-
-        this.connection.on('DocumentFieldValidationError', (errorMessage) => {
-            this.showFieldError(errorMessage);
-        });
-
-        this.connection.on('Error', (errorMessage) => {
-            this.showError(errorMessage);
-        });
-
-        // US1: Context-aware AI — contradiction warnings and suggestion chips
-        this.connection.on('SuggestionsReady', (data) => {
-            this.showAiSuggestions(data);
-        });
-
-        // ── Wizard Document Builder events (002) ────────────────────────────
-        this.connection.on('WizardStateUpdated', (state) => {
-            if (!state) return;
-            // T040: show wizard container on resume if not already visible
-            if (!$('#wizardContainer').is(':visible')) {
-                this.showWizardContainer();
-            }
-            this.wizardState = state;
-            this.renderWizard(state);
-
-            // T035/T036: fetch field data for completed sections that aren't cached yet
-            // (needed on session resume and after new sections complete)
-            this.repopulateCompletedSectionsCache();
-
-            // Auto-trigger Review screen when all sections are complete
-            const allComplete = state.sections && state.sections.length > 0
-                && state.sections.every(s => s.status === 'complete');
-            const pastLastSection = state.currentSectionIndex >= state.sections.length;
-            if (allComplete && pastLastSection && !$('#reviewScreen').is(':visible')) {
-                this.renderReviewScreen();
-            }
-        });
-
-        this.connection.on('SectionFieldsReceived', (sectionFields) => {
-            this.currentSectionFields = sectionFields;
-            // T035: cache field metadata for summary card rendering
-            this.sectionFieldsCache[sectionFields.sectionId] = sectionFields.fields;
-            if (sectionFields.status === 'complete') {
-                this.renderSectionReadonly(sectionFields);
-            } else {
-                this.renderSectionForm(sectionFields);
-            }
-            // T035: refresh this section's summary card in the rail
-            this.refreshSectionSummaryCard(sectionFields.sectionId);
-        });
-
-        this.connection.on('FieldProcessingComplete', (data) => {
-            // If on input tab, show badge; update preview if on preview tab
-            if (this.activeTab === 'input') {
-                this.previewNewCount++;
-                this.updatePreviewBadge();
-            } else {
-                // Refresh preview content
-                this.renderPreviewTab();
-            }
-            // Update AI status indicator in read-only view if showing that section
-            if (this.currentSectionFields && this.currentSectionFields.sectionId === data.sectionId) {
-                const badge = $(`.field-summary-card[data-field-id="${data.fieldId}"] .field-summary-ai-badge`);
-                if (!badge.length) {
-                    $(`.field-summary-card[data-field-id="${data.fieldId}"] .field-summary-value`)
-                        .append('<span class="field-summary-ai-badge">AI ✓</span>');
-                }
-            }
-            // T035: update cached field's AI-enhanced value and refresh rail summary card
-            const cachedFields = this.sectionFieldsCache[data.sectionId];
-            if (cachedFields && data.enhancedValue) {
-                const field = cachedFields.find(f => f.fieldId === data.fieldId);
-                if (field) {
-                    field.aiEnhancedValue = data.enhancedValue;
-                    field.aiProcessingStatus = 2;
-                    if (data.contradictions)
-                        field.aiContradictions = JSON.stringify(data.contradictions);
-                    if (data.suggestions)
-                        field.aiSuggestions = JSON.stringify(data.suggestions);
-                }
-                this.refreshSectionSummaryCard(data.sectionId);
-            }
-            // Also update currentSectionFields so the panel re-renders correctly
-            if (this.currentSectionFields && this.currentSectionFields.sectionId === data.sectionId) {
-                const f2 = this.currentSectionFields.fields.find(f => f.fieldId === data.fieldId);
-                if (f2) {
-                    f2.aiEnhancedValue = data.enhancedValue;
-                    f2.aiProcessingStatus = 2;
-                    if (data.contradictions) f2.aiContradictions = JSON.stringify(data.contradictions);
-                }
-                if (data.regenerated) this.renderSectionReadonly(this.currentSectionFields);
-            }
-        });
-
-        this.connection.on('FieldRegenerationStarted', (data) => {
-            const btn = $(`.field-summary-card [data-regen-id="${data.generatedFieldId}"]`);
-            btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i>');
-        });
-
-        this.connection.on('FieldRegenerationFailed', (data) => {
-            const btn = $(`.field-summary-card [data-regen-id="${data.generatedFieldId}"]`);
-            btn.prop('disabled', false).html('<i class="fas fa-redo"></i>');
-            this.showToast('فشل إعادة التوليد: ' + (data.error || ''), 'danger');
-        });
-
-        this.connection.on('FieldProcessingFailed', (data) => {
-            console.warn('AI processing failed for field', data.fieldId, data.errorMessage);
-            // T037: show a subtle warning indicator on the preview content placeholder
-            const placeholder = $(`#previewDocumentContent .preview-processing-placeholder[data-field-id="${data.fieldId}"]`);
-            if (placeholder.length) {
-                placeholder.replaceWith(`<span class="preview-failed-placeholder" title="فشل تحسين الذكاء الاصطناعي — سيُستخدم الإدخال الأصلي">⚠️</span>`);
-            }
-            // T037: update summary card if section has failed field
-            if (this.sectionFieldsCache[data.sectionId]) {
-                this.refreshSectionSummaryCard(data.sectionId);
-            }
-        });
-
-        this.connection?.on?.('SectionAiComplete', (data) => {
-            // Legacy stub — handled by SSE initSse()
-        });
-
-        this.connection.on('PreviewDocumentReady', (previewDto) => {
-            this.renderPreviewContent(previewDto.content);
-            // Also update review screen content if visible
-            if ($('#reviewScreen').is(':visible')) {
-                $('#reviewDocumentContent').html(this.markdownToHtml(previewDto.content));
-            }
-        });
-
-        this.connection.on('ReviewSummaryReady', (summary) => {
-            this.renderReviewSummary(summary);
-        });
-    }
-
     showAiSuggestions(data) {
         // Remove any previous AI suggestions panel
         $('#aiSuggestionsPanel').remove();
@@ -586,6 +334,22 @@ class DocumentGeneratorApp {
     async startConnection() { /* no-op: REST mode */ }
 
     bindEvents() {
+        // Bootstrap swaps the tab panes on its own, so switchTab() never ran on a click: the preview
+        // stayed empty, and its pane kept `active show` on top of the form and swallowed clicks.
+        $(document)
+            .off('shown.bs.tab.docapp')
+            .on('shown.bs.tab.docapp', '#tabBtnInput, #tabBtnPreview, #tabBtnSectionChat', (e) => {
+                const map = { tabBtnInput: 'input', tabBtnPreview: 'preview', tabBtnSectionChat: 'sectionChat' };
+                const tab = map[e.target.id];
+                if (!tab) return;
+                this.activeTab = tab;
+                if (tab === 'preview') {
+                    this.previewNewCount = 0;
+                    this.updatePreviewBadge();
+                    this.renderPreviewTab();
+                }
+            });
+
         // New document button
         $('#newDocumentBtn').on('click', () => this.showNewDocumentScreen());
 
@@ -1082,6 +846,16 @@ class DocumentGeneratorApp {
             if (!session) throw new Error('Session creation failed');
 
             this.currentSessionId = session.sessionId;
+
+            // 006: conversational builder — talk with the BA expert first; sections open in the wizard once built
+            const creationMode = $('input[name="ndCreationMode"]:checked').val() || 'wizard';
+            if (creationMode === 'conversation' && window.gatheringChat) {
+                btn.prop('disabled', false).html(originalBtnHtml);
+                this.loadSessions();
+                await window.gatheringChat.open(session.sessionId, { start: true });
+                return;
+            }
+
             this.showWizardContainer();
 
             // Load wizard state and first section
@@ -1848,8 +1622,14 @@ class DocumentGeneratorApp {
     }
 
     escapeHtml(text) {
-        const div = $('<div>').text(text);
-        return div.html();
+        // Quotes must be escaped too: the result is placed inside value="…" attributes, where a raw quote in a JSON
+        // payload truncated list values to "[" and wiped them on save.
+        return String(text ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     // Render AI-returned content as HTML. GFM pipe tables become real HTML tables.
@@ -1859,7 +1639,8 @@ class DocumentGeneratorApp {
         if (!s.trim()) return '';
         if (typeof marked !== 'undefined') {
             try {
-                return marked.parse(s, { breaks: true, gfm: true });
+                const html = marked.parse(s, { breaks: true, gfm: true });
+                return typeof DOMPurify !== 'undefined' ? DOMPurify.sanitize(html) : html;
             } catch (e) { /* fall through to plain */ }
         }
         return this.escapeHtml(s).replace(/\n/g, '<br>');
@@ -2019,6 +1800,9 @@ class DocumentGeneratorApp {
                 ).length;
             } else if (section.fieldCount) {
                 totalFields += section.fieldCount;
+                // Sections drafted by the agent are not cached until the BA opens them; without this the rail
+                // reports 0/15 on a document the agent already filled.
+                filledFields += Math.min(section.completedFieldCount || 0, section.fieldCount);
             }
         });
 
@@ -2236,7 +2020,7 @@ class DocumentGeneratorApp {
             ${hasPrev ? `<button class="btn btn-outline-secondary" onclick="documentApp.navigateToSection(${currentIdx - 1})">
                 <i class="fas fa-arrow-right me-1"></i>القسم السابق
             </button>` : ''}
-            <button class="btn btn-primary" onclick="documentApp.submitSection(${sectionFields.sectionId})">
+            <button class="btn btn-primary" onclick="documentApp.completeUseCasesSection(${sectionFields.sectionId})">
                 <i class="fas fa-arrow-left me-1"></i>القسم التالي
             </button>
         </div>`;
@@ -2293,13 +2077,6 @@ class DocumentGeneratorApp {
                 </div>`;
         }
 
-        // Add "View AI Instructions" button (T033)
-        const viewInstructionsButton = `
-            <div class="field-ai-instructions mt-2">
-                <button type="button" class="btn btn-sm btn-outline-info" onclick="documentApp.showAiInstructions(${field.fieldId}, '${this.escapeHtml(field.fieldCode)}', '${this.escapeHtml(field.displayName)}')" title="عرض تعليمات الذكاء الاصطناعي">
-                    <i class="fas fa-info-circle me-1"></i>تعليمات الذكاء الاصطناعي
-                </button>
-            </div>`;
 
         return `<div class="field-wrapper ${hasAiValue ? 'has-ai-split' : ''}" data-field-id="${field.fieldId}">
             <label class="field-label" for="field-${field.fieldId}">
@@ -2309,7 +2086,6 @@ class DocumentGeneratorApp {
             ${inputHtml}
             ${charCount}
             ${enrichButtonHtml}
-            ${viewInstructionsButton}
             ${splitViewHtml}
             <div class="validation-feedback" id="vf-${field.fieldId}"></div>
         </div>`;
@@ -2544,7 +2320,7 @@ class DocumentGeneratorApp {
                 projectName: '',
                 documentType: ''
             });
-            // SignalR will handle FieldProcessingComplete event
+            // The SSE listener (initSse) applies FieldProcessingComplete
         } catch (error) {
             console.error('AI enrichment error:', error);
             this.showError('حدث خطأ في الاتصال بالذكاء الاصطناعي');
@@ -2656,60 +2432,13 @@ class DocumentGeneratorApp {
     /**
      * Show AI instructions modal for a field (US4 - T033)
      */
-    async showAiInstructions(fieldId, fieldCode, fieldName) {
-        try {
-            // Fetch prompt from public (authenticated) endpoint
-            const result = await this.api('GET', `/api/chat/fields/${fieldCode}/ai-instructions`);
-
-            if (result?.data) {
-                const data = result.data;
-
-                // Populate modal
-                $('#aiInstructionsFieldCode').val(fieldCode);
-                $('#aiInstructionsFieldName').text(data.displayName || fieldName);
-                $('#aiInstructionsEnhancedPrompt').text(data.enhancedPrompt || 'لا توجد تعليمات محسّنة');
-                $('#aiInstructionsModelHint').text(data.modelHint === 'heavy' ? 'نموذج متقدم (Heavy)' : 'نموذج خفيف (Light)');
-                $('#aiInstructionsOutputFormat').text(data.outputFormat || 'نص');
-
-                // Show example output if available
-                if (data.exampleOutput) {
-                    $('#aiInstructionsExampleOutput').text(data.exampleOutput);
-                    $('#aiInstructionsExampleContainer').show();
-                } else {
-                    $('#aiInstructionsExampleContainer').hide();
-                }
-
-                // Show modal — store instance on element so getInstance() always finds it
-                const modalEl = document.getElementById('aiInstructionsModal');
-                const modal = bootstrap.Modal.getOrCreateInstance(modalEl, { backdrop: true, keyboard: true });
-                this._aiInstructionsModal = modal;
-                modal.show();
-            } else {
-                this.showToast('لا توجد تعليمات ذكاء اصطناعي متاحة لهذا الحقل', 'info');
-            }
-        } catch (error) {
-            console.error('Error loading AI instructions:', error);
-            this.showToast('فشل تحميل تعليمات الذكاء الاصطناعي', 'danger');
-        }
-    }
 
     // ── Table Input Component (FieldType 8, 9, 10) ──────────────────────
     renderTableInput(field, savedVal) {
         const esc = (v) => this.escapeHtml(String(v || ''));
         const id = `field-${field.fieldId}`;
 
-        // Parse column definitions from fieldOptions (preferred) or contentTemplate
-        let columns = [];
-        try {
-            const opts = JSON.parse(field.fieldOptions || '{}');
-            columns = opts.columns || [];
-        } catch(e) {}
-        if (columns.length === 0) {
-            try {
-                const ct = JSON.parse(field.contentTemplate || '{}');
-                columns = ct.columns || [];
-            } catch(e) {}
-        }
+        const columns = this.resolveTableColumns(field, savedVal);
         if (columns.length === 0) {
             // Fallback to textarea
             return `<textarea id="${id}" class="form-control field-input" data-field-id="${field.fieldId}"
@@ -2844,16 +2573,52 @@ class DocumentGeneratorApp {
     // ── Table Display Helpers ─────────────────────────────────────────────
 
     /**
+     * Columns of a table field: the template's columns from fieldOptions (preferred) or contentTemplate.
+     * A permission matrix («الصلاحية | role | role …») is the exception: its role columns in the template are only
+     * examples, so the roles saved in the value win. Otherwise the drafted roles were shown under the example headers.
+     */
+    resolveTableColumns(field, savedVal) {
+        let columns = [];
+        try { columns = JSON.parse(field.fieldOptions || '{}').columns || []; } catch(e) {}
+        if (!columns.length) { try { columns = JSON.parse(field.contentTemplate || '{}').columns || []; } catch(e) {} }
+
+        const isPermissionMatrix = columns.length > 1 && /صلاحي/.test(String(columns[0]));
+        const strVal = String(savedVal || '').trim();
+        if (!isPermissionMatrix || !strVal) return columns;
+
+        let saved = [];
+        if (strVal.startsWith('[')) {
+            try {
+                const rows = JSON.parse(strVal);
+                const first = Array.isArray(rows) ? rows.find(r => r && typeof r === 'object' && Object.keys(r).length) : null;
+                if (first) saved = Object.keys(first);
+            } catch(e) {}
+        } else if (strVal.includes('|')) {
+            const header = strVal.split('\n').map(l => l.trim()).find(l => l.includes('|') && !/^[\|\s\-:]+$/.test(l));
+            if (header) saved = header.replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim()).filter(Boolean);
+        }
+        return saved.length > 1 && /صلاحي/.test(saved[0]) ? saved : columns;
+    }
+
+    /**
      * Parse a markdown pipe-table string into an array of row objects keyed by columns.
      */
     parseMarkdownTable(markdown, columns) {
+        // Strip only the outer pipes: empty inner cells must keep their position, otherwise a row such as
+        // "| name | | | notes |" shifted "notes" into the second column and was saved that way.
+        const splitRow = line => {
+            let s = line.trim();
+            if (s.startsWith('|')) s = s.slice(1);
+            if (s.endsWith('|')) s = s.slice(0, -1);
+            return s.split('|').map(c => c.trim());
+        };
         const lines = String(markdown).split('\n').map(l => l.trim()).filter(l => l.includes('|'));
         const nonSep = lines.filter(l => !l.match(/^[\|\s\-:]+$/));
         if (!nonSep.length) return [];
-        const headerCells = nonSep[0].split('|').map(c => c.trim()).filter(c => c);
+        const headerCells = splitRow(nonSep[0]).filter(c => c);
         const cols = (columns && columns.length) ? columns : headerCells;
         return nonSep.slice(1).map(line => {
-            const cells = line.split('|').map(c => c.trim()).filter(c => c);
+            const cells = splitRow(line);
             const row = {};
             cols.forEach((col, i) => { row[col] = cells[i] || ''; });
             return row;
@@ -2867,9 +2632,7 @@ class DocumentGeneratorApp {
         const strVal = String(val || '').trim();
         if (!strVal || strVal === '<span class="text-muted">—</span>') return val || '<span class="text-muted">—</span>';
 
-        let columns = [];
-        try { columns = (JSON.parse(field.fieldOptions || '{}').columns) || []; } catch(e) {}
-        if (!columns.length) { try { columns = (JSON.parse(field.contentTemplate || '{}').columns) || []; } catch(e) {} }
+        const columns = this.resolveTableColumns(field, strVal);
 
         let rows = [];
         if (strVal.startsWith('[')) { try { rows = JSON.parse(strVal); } catch(e) {} }
@@ -3268,6 +3031,19 @@ class DocumentGeneratorApp {
     /**
      * Collect all field values from the current form and submit the section.
      */
+    /**
+     * Leaving the use-cases section: warn before completing it with no use case added,
+     * because an empty section is silently dropped from the generated document.
+     */
+    async completeUseCasesSection(sectionId) {
+        const count = this.ucEditor?._ucList?.length || 0;
+        if (count === 0 &&
+            !confirm('لم تُضف أي حالة استخدام، ولن يظهر قسم حالات الاستخدام في الوثيقة. هل تريد المتابعة؟')) {
+            return;
+        }
+        await this.submitSection(sectionId);
+    }
+
     async submitSection(sectionId) {
         const form = $(`.section-fields-form[data-section-id="${sectionId}"]`);
         const fieldValues = {};

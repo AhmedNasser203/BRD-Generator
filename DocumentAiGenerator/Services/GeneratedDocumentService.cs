@@ -68,6 +68,10 @@ namespace DocumentAiGenerator.Services
                     {
                         _logger.LogDebug("Processing field {FieldId} - {DisplayName}", field.GeneratedFieldId, field.DisplayName);
 
+                        // GeneratedDocuments_GetGeneratedFields does not return SessionId; without it the context
+                        // builder threw for every field and the AI rewrote each value with no document context.
+                        if (string.IsNullOrWhiteSpace(field.SessionId)) field.SessionId = sessionId;
+
                         // Call ProcessFieldValueAsync to get AI enhanced value
                         var processingResult = await _dynamicDocumentGenerator.ProcessFieldWithN8nAsync(field);
                         var aiEnhancedValue = processingResult.EnhancedValue;
@@ -146,6 +150,29 @@ namespace DocumentAiGenerator.Services
                 _logger.LogError(ex, "Error processing document fields for session: {SessionId}", sessionId);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Rebuilds the stored document content from the field values as they are (drafted, enhanced or edited by the
+        /// analyst). Unlike <see cref="ProcessAndEnhanceDocumentFieldsAsync"/> it calls no AI and changes no field.
+        /// </summary>
+        public async Task<bool> BuildDocumentContentAsync(string sessionId)
+        {
+            if (string.IsNullOrWhiteSpace(sessionId))
+                throw new ArgumentException("Session ID cannot be null or empty", nameof(sessionId));
+
+            var fields = (await _repository.GetGeneratedFieldsAsync(sessionId))
+                .Where(f => !string.IsNullOrWhiteSpace(f.AiEnhancedValue) || !string.IsNullOrWhiteSpace(f.FieldValue))
+                .ToList();
+            if (fields.Count == 0)
+            {
+                _logger.LogWarning("No filled fields to build document content for session: {SessionId}", sessionId);
+                return false;
+            }
+
+            var content = GenerateDocumentContent(fields);
+            return !string.IsNullOrWhiteSpace(content)
+                   && await _repository.UpdateGeneratedDocumentContentAndVersionAsync(fields[0].GeneratedDocumentsId, content);
         }
 
         /// <summary>

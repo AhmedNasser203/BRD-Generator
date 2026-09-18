@@ -25,10 +25,10 @@ namespace DocumentAiGenerator.Services
 
         // Colours extracted from the reference BRS document
         private const string ColorHeading1    = "222A35";  // dark navy  (reference Heading1)
-        private const string ColorHeading2    = "C69214";  // gold/amber (reference Heading2)
-        private const string ColorHeader      = "4472C4";  // blue       (reference LightList-Accent11 table header)
+        private const string ColorHeading2    = "1F4E79";  // dark blue — the reference's 49C1ED is ~1.9:1 on white
+        private const string ColorHeader      = "1E1E5C";  // deep navy  (reference table header row fill)
         private const string ColorHeaderText  = "FFFFFF";  // white text on header rows
-        private const string ColorBorder      = "CBD5E1";  // slate-300 borders
+        private const string ColorBorder      = "808080";  // grey borders (reference tblBorders)
         private const string ColorSubheadBg   = "F1F5F9";  // slate-50  label cell background
 
         public DocxGeneratorService(
@@ -79,13 +79,14 @@ namespace DocumentAiGenerator.Services
             }
 
             var doc = await _documentRepository.GetDocumentBySessionIdAsync(sessionId);
-            var projectName = doc?.Title ?? sessionId;
+            var projectName = CoverTitle(fields) ?? doc?.Title ?? sessionId;
 
             using var stream = new MemoryStream();
             using (var wordDoc = WordprocessingDocument.Create(stream, WordprocessingDocumentType.Document, true))
             {
                 var mainPart = wordDoc.AddMainDocumentPart();
                 AddStyles(mainPart);
+                AddNumbering(mainPart);
                 AddDocumentSettings(mainPart);
 
                 var body = new Body();
@@ -95,12 +96,16 @@ namespace DocumentAiGenerator.Services
                 // Page break separates cover from body
                 body.AppendChild(PageBreakPara());
 
+                // Table of contents on its own page, as in the reference BRS
+                BuildTableOfContents(body);
+                body.AppendChild(PageBreakPara());
+
                 // Section ordering follows the reference BRS:
                 //   intro/main sections → use cases → processes → appendix sections (e.g. system messages catalog)
                 var (introFields, appendixFields) = SplitSectionsForRendering(fields);
                 int nextSectionNum = BuildSections(body, introFields, hasStructuredProcesses);
                 if (useCases.Count > 0)
-                    BuildUseCaseSections(body, useCases);
+                    BuildUseCaseSections(mainPart, body, projectName, useCases);
                 if (hasStructuredProcesses)
                     await BuildProcessSectionsAsync(body, processes, nextSectionNum);
                 if (appendixFields.Count > 0)
@@ -113,17 +118,33 @@ namespace DocumentAiGenerator.Services
                 // Document core properties
                 SetDocumentProperties(wordDoc, projectName);
 
+                // Each list restarts at 1: they all shared one numbering instance and kept counting across sections.
+                AddListNumberingInstances(mainPart, RestartListNumbering(body));
+
+                // Word drops properties that follow an out-of-order sibling (that cost the document its RTL layout).
+                DocxSchemaOrder.Normalize(mainPart);
                 mainPart.Document.Save();
+                foreach (var header in mainPart.HeaderParts) header.Header?.Save();
+                foreach (var footer in mainPart.FooterParts) footer.Footer?.Save();
+                mainPart.StyleDefinitionsPart?.Styles?.Save();
             }
 
             return stream.ToArray();
         }
 
-        // PDF without Syncfusion: return the DOCX bytes (caller can convert separately)
+        // The PDF is rendered from the same DOCX with Syncfusion DocIORenderer, so both formats carry identical content.
+        // Previously this returned the DOCX bytes, which were then served as application/pdf.
         public async Task<byte[]> GeneratePdfAsync(string sessionId, DocxGenerationOptions options)
         {
-            _logger.LogWarning("PDF export falls back to DOCX (Syncfusion removed). Returning DOCX.");
-            return await GenerateDocxAsync(sessionId, options);
+            var docx = await GenerateDocxAsync(sessionId, options);
+
+            using var input = new MemoryStream(docx);
+            using var wordDocument = new Syncfusion.DocIO.DLS.WordDocument(input, Syncfusion.DocIO.FormatType.Docx);
+            using var renderer = new Syncfusion.DocIORenderer.DocIORenderer();
+            using var pdf = renderer.ConvertToPDF(wordDocument);
+            using var output = new MemoryStream();
+            pdf.Save(output);
+            return output.ToArray();
         }
 
         // ── Cover page ────────────────────────────────────────────────────────
@@ -131,20 +152,12 @@ namespace DocumentAiGenerator.Services
         private void BuildCoverPage(Body body, string projectName, List<GeneratedDocumentFieldDto> fields)
         {
             // ── Main title ──────────────────────────────────────────────────────
-            body.AppendChild(RtlHeading(projectName, "36", bold: true));
-            body.AppendChild(RtlHeading("وثيقة متطلبات الأعمال (BRS)", "24", bold: false));
-            body.AppendChild(EmptyPara());
-
-            // ── Document meta (version/date/status) ─────────────────────────────
-            AppendTable(body,
-                new[] { "الإصدار", "التاريخ", "الحالة", "ملاحظات" },
-                new List<string[]>
-                {
-                    new[] { "1.0", DateTime.Now.ToString("yyyy-MM-dd"), "مسودة", "" }
-                });
+            body.AppendChild(RtlHeading(projectName, "44", bold: true));
+            body.AppendChild(RtlHeading("وثيقة متطلبات الأعمال (BRS)", "28", bold: false));
             body.AppendChild(EmptyPara());
 
             // ── BASIC_INFO tables on cover (change log, review list, approval) ──
+            // The reference BRS has no separate version/date block; the change log carries that.
             RenderBasicInfoTables(body, fields);
         }
 
@@ -157,29 +170,35 @@ namespace DocumentAiGenerator.Services
                 ["APPROVAL_LIST"] = new[] { "الاسم", "التاريخ", "التوقيع", "ملاحظات" },
             };
 
+        // Titles used when the analyst has not filled a cover table yet
+        private static readonly Dictionary<string, string> CoverTableTitles =
+            new(StringComparer.OrdinalIgnoreCase)
+            {
+                ["CHANGE_LOG"]    = "قائمة التعديلات على الوثيقة",
+                ["REVIEW_LIST"]   = "قائمة المراجعة",
+                ["APPROVAL_LIST"] = "قائمة الاعتماد",
+            };
+
         private static void RenderBasicInfoTables(Body body, List<GeneratedDocumentFieldDto> fields)
         {
-            var basicFields = new[] { "CHANGE_LOG", "REVIEW_LIST", "APPROVAL_LIST" };
-            foreach (var code in basicFields)
+            // The reference BRS always prints all three cover tables; one the analyst has not filled
+            // appears as an empty scaffold to complete in Word rather than vanishing from the document.
+            foreach (var code in new[] { "CHANGE_LOG", "REVIEW_LIST", "APPROVAL_LIST" })
             {
                 var f = fields.FirstOrDefault(x =>
                     string.Equals(x.FieldCode, code, StringComparison.OrdinalIgnoreCase));
-                if (f == null) continue;
-                var value = f.AiEnhancedValue ?? f.FieldValue ?? "";
-                if (string.IsNullOrWhiteSpace(value)) continue;
+                var value = f?.AiEnhancedValue ?? f?.FieldValue ?? "";
+                var headers = CoverTableHeaders[code];
 
-                body.AppendChild(RtlHeading2(f.DisplayName));
+                // Cover headings stay outside the numbered outline (they precede section 1)
+                body.AppendChild(RtlPlainHeading(
+                    !string.IsNullOrWhiteSpace(f?.DisplayName) ? f!.DisplayName : CoverTableTitles[code]));
 
-                // If value is plain JSON / text, try to render as table with reference headers
-                if (CoverTableHeaders.TryGetValue(code, out var headers) && !IsMarkdownTable(value) && !IsJsonArray(value))
-                {
-                    // Emit an empty table scaffold so the user can fill it in Word
-                    AppendTable(body, headers, new List<string[]> { new string[headers.Length] });
-                }
+                if (string.IsNullOrWhiteSpace(value) || (!IsMarkdownTable(value) && !IsJsonArray(value)))
+                    AppendTable(body, headers, new List<string[]> { Enumerable.Repeat("", headers.Length).ToArray() });
                 else
-                {
-                    AppendStructuredContent(body, value, f.FieldCode);
-                }
+                    AppendStructuredContent(body, value, code);
+
                 body.AppendChild(EmptyPara());
             }
         }
@@ -188,6 +207,23 @@ namespace DocumentAiGenerator.Services
 
         private static readonly HashSet<string> CoverFieldCodes =
             new(StringComparer.OrdinalIgnoreCase) { "PROJECT_TITLE", "CHANGE_LOG", "REVIEW_LIST", "APPROVAL_LIST" };
+
+        // The cover heading uses the PROJECT_TITLE field when the analyst (or the agent) filled it,
+        // falling back to the session title. Only a short single-line value is accepted as a title.
+        private static string? CoverTitle(List<GeneratedDocumentFieldDto> fields)
+        {
+            var field = fields.FirstOrDefault(f =>
+                string.Equals(f.FieldCode, "PROJECT_TITLE", StringComparison.OrdinalIgnoreCase));
+            var raw = field?.AiEnhancedValue ?? field?.FieldValue;
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+
+            var title = LeadingHeading.Replace(raw.Trim(), "")
+                .Split('\n')[0]
+                .Trim()
+                .Trim('"', '«', '»', '*');
+            title = ListItemMarker.Replace(title, "");
+            return title.Length is > 0 and <= 200 ? title : null;
+        }
 
         // Returns the next available section number (so processes can continue the sequence)
         // Split dynamic sections into (intro, appendix). Appendix sections are those whose name
@@ -224,7 +260,7 @@ namespace DocumentAiGenerator.Services
             int sectionNum = 1;
             foreach (var sg in sectionGroups)
             {
-                body.AppendChild(RtlHeading(sg.Key, "16", bold: true, styleId: "Heading1"));
+                body.AppendChild(RtlHeading(sg.Key, "32", bold: true, styleId: "Heading1"));
                 sectionNum++;
 
                 foreach (var field in sg)
@@ -240,11 +276,25 @@ namespace DocumentAiGenerator.Services
                         continue;
 
                     body.AppendChild(RtlHeading2(field.DisplayName));
-                    AppendStructuredContent(body, content, field.FieldCode);
+                    AppendStructuredContent(body, StripRepeatedHeading(content, field.DisplayName, sg.Key), field.FieldCode, field.FieldType);
                     body.AppendChild(EmptyPara());
                 }
             }
             return sectionNum; // next available number for callers
+        }
+
+        /// <summary>
+        /// Drops a leading Markdown heading that only repeats the field label or section name already printed above it
+        /// (drafts written before the builder stopped emitting headings).
+        /// </summary>
+        private static string StripRepeatedHeading(string content, string? fieldLabel, string? sectionName)
+        {
+            var match = LeadingHeading.Match(content);
+            if (!match.Success) return content;
+            var heading = match.Groups[1].Value.Trim();
+            var repeats = string.Equals(heading, fieldLabel?.Trim(), StringComparison.Ordinal)
+                          || string.Equals(heading, sectionName?.Trim(), StringComparison.Ordinal);
+            return repeats ? content.Substring(match.Length).TrimStart() : content;
         }
 
         // ── Structured process sections (from DB) ─────────────────────────────
@@ -257,7 +307,7 @@ namespace DocumentAiGenerator.Services
                 var procTitle = proc.Title ?? $"الإجراء {procNum}";
 
                 // ── إجراء العمل ──
-                body.AppendChild(RtlHeading($"إجراء العمل ({procTitle})", "16", bold: true, styleId: "Heading1"));
+                body.AppendChild(RtlHeading($"إجراء العمل ({procTitle})", "32", bold: true, styleId: "Heading1"));
 
                 var activities = await _processRepository.GetActivitiesByProcessIdAsync(proc.Id);
                 int actNum = 1;
@@ -352,87 +402,94 @@ namespace DocumentAiGenerator.Services
 
         // ── Use-case sections (from DB) ───────────────────────────────────────
 
-        private void BuildUseCaseSections(Body body, List<UseCaseDetailDto> useCases)
+        private void BuildUseCaseSections(MainDocumentPart mainPart, Body body, string projectName, List<UseCaseDetailDto> useCases)
         {
-            body.AppendChild(RtlHeading("حالات الاستخدام", "16", bold: true, styleId: "Heading1"));
+            // Reference BRS shape: «حالات الاستخدام» → summary table → use-case diagram → «تفاصيل حالات الاستخدام»,
+            // one block per use case followed by its rules / screen fields / system messages tables.
+            body.AppendChild(RtlHeading("حالات الاستخدام", "32", bold: true, styleId: "Heading1"));
+
+            // The reference BRS opens this chapter with a one-line summary of every use case before the
+            // per-activity detail, so the reader can see the whole procedure at a glance.
+            var summaryRows = new List<string[]>();
+            var summaryIdx = 1;
+            foreach (var uc in useCases.OrderBy(u => u.SortOrder))
+            {
+                var code = string.IsNullOrWhiteSpace(uc.UcCode) ? $"UC-{summaryIdx:D3}" : uc.UcCode;
+                var name = string.IsNullOrWhiteSpace(uc.Title) ? $"حالة الاستخدام {summaryIdx}" : uc.Title;
+                summaryRows.Add(new[] { code, name, (uc.Description ?? string.Empty).Trim() });
+                summaryIdx++;
+            }
+            if (summaryRows.Count > 0)
+            {
+                body.AppendChild(RtlHeading2("وصف حالات الاستخدام"));
+                AppendTable(body, new[] { "الرمز", "العنوان", "الوصف" }, summaryRows);
+            }
+
+            body.AppendChild(RtlHeading2("تفاصيل حالات الاستخدام"));
 
             int idx = 1;
             foreach (var uc in useCases.OrderBy(u => u.SortOrder))
             {
                 var ucCode = string.IsNullOrWhiteSpace(uc.UcCode) ? $"UC-{idx:D3}" : uc.UcCode;
                 var title = string.IsNullOrWhiteSpace(uc.Title) ? $"حالة الاستخدام {idx}" : uc.Title;
-                body.AppendChild(RtlHeading2($"{ucCode} — {title}"));
+                body.AppendChild(RtlSubHeading(title));
 
-                // ── Main data: 2-column attribute table ─────────────────────
+                // ── Activity header table: code + title in the header row, attributes below ──
                 var attrRows = new List<string[]>();
-                if (!string.IsNullOrWhiteSpace(uc.UcType))                 attrRows.Add(new[] { "النوع",                  uc.UcType });
-                if (!string.IsNullOrWhiteSpace(uc.Role))                   attrRows.Add(new[] { "الدور",                  uc.Role! });
-                if (!string.IsNullOrWhiteSpace(uc.Description))            attrRows.Add(new[] { "الوصف",                 uc.Description! });
-                if (!string.IsNullOrWhiteSpace(uc.Inputs))                 attrRows.Add(new[] { "المدخلات",                uc.Inputs! });
-                if (!string.IsNullOrWhiteSpace(uc.Outputs))                attrRows.Add(new[] { "المخرجات",                uc.Outputs! });
-                if (!string.IsNullOrWhiteSpace(uc.IntegrationPoints))      attrRows.Add(new[] { "نقاط التكامل",            uc.IntegrationPoints! });
-                if (!string.IsNullOrWhiteSpace(uc.ReportingRequirements))  attrRows.Add(new[] { "متطلبات التقارير",        uc.ReportingRequirements! });
-                if (!string.IsNullOrWhiteSpace(uc.Notes))                  attrRows.Add(new[] { "ملاحظات",                 uc.Notes! });
+                if (!string.IsNullOrWhiteSpace(uc.Role))                   attrRows.Add(new[] { "الدور",            uc.Role! });
+                if (!string.IsNullOrWhiteSpace(uc.UcType))                 attrRows.Add(new[] { "النوع",            UcTypeLabel(uc.UcType) });
+                if (!string.IsNullOrWhiteSpace(uc.Description))            attrRows.Add(new[] { "الوصف",            uc.Description! });
+                if (!string.IsNullOrWhiteSpace(uc.Inputs))                 attrRows.Add(new[] { "المدخلات",          uc.Inputs! });
+                if (!string.IsNullOrWhiteSpace(uc.Outputs))                attrRows.Add(new[] { "المخرجات",          uc.Outputs! });
+                if (!string.IsNullOrWhiteSpace(uc.IntegrationPoints))      attrRows.Add(new[] { "نقاط التكامل",      uc.IntegrationPoints! });
+                if (!string.IsNullOrWhiteSpace(uc.ReportingRequirements))  attrRows.Add(new[] { "متطلبات التقارير",  uc.ReportingRequirements! });
+                if (!string.IsNullOrWhiteSpace(uc.Notes))                  attrRows.Add(new[] { "ملاحظات",           uc.Notes! });
 
-                if (attrRows.Count > 0)
-                {
-                    body.AppendChild(RtlSubHeading("البيانات الرئيسية"));
-                    body.AppendChild(BuildProcessAttrTable(attrRows));
-                    body.AppendChild(EmptyPara());
-                }
+                AppendTable(body, new[] { $"رمز حالة الاستخدام: {ucCode}", $"عنوان حالة الاستخدام: ({title})" }, attrRows);
+                body.AppendChild(EmptyPara());
 
-                // ── Business rules ──────────────────────────────────────────
+                // ── Business rules: «# | تفاصيل قواعد العمل» ────────────────
                 if (uc.BusinessRules.Count > 0)
                 {
-                    body.AppendChild(RtlSubHeading("قواعد العمل"));
-                    var headers = new[] { "#", "رمز القاعدة", "التصنيف", "نص القاعدة" };
                     var rows = uc.BusinessRules
                         .OrderBy(r => r.SortOrder)
-                        .Select((r, i) => new[]
-                        {
-                            (i + 1).ToString(),
-                            r.RuleCode ?? "",
-                            r.Category ?? "",
-                            r.RuleText ?? ""
-                        }).ToList();
-                    AppendTable(body, headers, rows);
+                        .Select((r, i) => new[] { (i + 1).ToString(), r.RuleText ?? "" })
+                        .ToList();
+                    AppendTable(body, new[] { "#", "تفاصيل قواعد العمل" }, rows);
                     body.AppendChild(EmptyPara());
                 }
 
-                // ── Screen fields ───────────────────────────────────────────
+                // ── Screen fields: «# | عنوان الحقل | نوع الحقل | إجبارية | ملاحظات | الرسائل» ──
                 if (uc.ScreenFields.Count > 0)
                 {
-                    body.AppendChild(RtlSubHeading("حقول الشاشة"));
-                    var headers = new[] { "رمز الحقل", "اسم الحقل", "النوع", "إلزامي", "ملاحظات" };
                     var rows = uc.ScreenFields
                         .OrderBy(f => f.SortOrder)
-                        .Select(f => new[]
+                        .Select((f, i) => new[]
                         {
-                            f.FieldCode ?? "",
+                            (i + 1).ToString(),
                             f.FieldTitle ?? "",
                             f.FieldType ?? "",
-                            f.IsMandatory ? "نعم" : "لا",
-                            f.Notes ?? ""
+                            MandatoryLabel(f),
+                            f.Notes ?? "",
+                            f.LinkedMessageCodes.Count > 0 ? string.Join("، ", f.LinkedMessageCodes) : ""
                         }).ToList();
-                    AppendTable(body, headers, rows);
+                    AppendTable(body, new[] { "#", "عنوان الحقل", "نوع الحقل", "إجبارية", "ملاحظات", "الرسائل" }, rows);
                     body.AppendChild(EmptyPara());
                 }
 
-                // ── System messages ─────────────────────────────────────────
+                // ── System messages: «الرمز | النص | النوع | القناة» ────────
                 if (uc.SystemMessages.Count > 0)
                 {
-                    body.AppendChild(RtlSubHeading("رسائل النظام"));
-                    var headers = new[] { "رمز الرسالة", "النوع", "القناة", "نص الرسالة" };
                     var rows = uc.SystemMessages
                         .OrderBy(m => m.SortOrder)
                         .Select(m => new[]
                         {
                             m.MessageCode ?? "",
-                            m.MessageType ?? "",
-                            m.Channel ?? "",
-                            m.TextAr ?? ""
+                            m.TextAr ?? "",
+                            MessageTypeLabel(m.MessageType),
+                            ChannelLabel(m.Channel)
                         }).ToList();
-                    AppendTable(body, headers, rows);
+                    AppendTable(body, new[] { "الرمز", "النص", "النوع", "القناة" }, rows);
                     body.AppendChild(EmptyPara());
                 }
 
@@ -440,9 +497,44 @@ namespace DocumentAiGenerator.Services
             }
         }
 
+        // The use-case diagram is out of scope for this phase (UseCaseDiagramRenderer is kept for later).
+
+        // The editor stores these as English enum values; the document shows Arabic.
+        private static string UcTypeLabel(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
+        {
+            "screen" => "شاشة",
+            "action-only" or "action" => "إجراء",
+            "integration" => "تكامل",
+            _ => type ?? ""
+        };
+
+        private static string MandatoryLabel(UcScreenFieldDto field)
+        {
+            var mandatoryType = (field.MandatoryType ?? "").Trim();
+            if (string.Equals(mandatoryType, "Conditional", StringComparison.OrdinalIgnoreCase)) return "مشروطة";
+            return field.IsMandatory ? "نعم" : "لا";
+        }
+
+        private static string MessageTypeLabel(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
+        {
+            "error" => "خطأ",
+            "success" => "نجاح",
+            "warning" => "تحذير",
+            "info" => "معلومة",
+            _ => type ?? ""
+        };
+
+        private static string ChannelLabel(string? channel) => (channel ?? "").Trim().ToLowerInvariant() switch
+        {
+            "screen" => "النظام",
+            "email" => "البريد الإلكتروني",
+            "sms" => "رسالة نصية",
+            _ => channel ?? ""
+        };
+
         // ── Content dispatcher ────────────────────────────────────────────────
 
-        private static void AppendStructuredContent(Body body, string content, string? fieldCode)
+        private static void AppendStructuredContent(Body body, string content, string? fieldCode, int fieldType = 0)
         {
             // Defensive: unwrap any wrapper JSON (`{"enhancedValue":"..."}`) that may have
             // slipped past the upstream sanitizer in legacy data.
@@ -470,6 +562,18 @@ namespace DocumentAiGenerator.Services
                     AppendTable(body, parsed[0], parsed.Skip(1).ToList());
                     return;
                 }
+            }
+
+            // List fields arrive from the builder as plain lines (one item per line); render them as
+            // real Word list paragraphs so the numbering matches the reference BRS.
+            if (fieldType == ListFieldType && !trimmed.Contains('|'))
+            {
+                foreach (var rawLine in trimmed.Split('\n'))
+                {
+                    var item = CleanMarkdownLine(rawLine.TrimEnd('\r'));
+                    if (!string.IsNullOrWhiteSpace(item)) body.AppendChild(RtlListPara(item));
+                }
+                return;
             }
 
             // Mixed markdown: walk line-by-line, promoting headings and lists to
@@ -549,10 +653,10 @@ namespace DocumentAiGenerator.Services
                     continue;
                 }
 
-                // Numbered list item
-                if (Regex.IsMatch(trimmedLine, @"^\s*\d+\.\s+"))
+                // Numbered or bulleted list item → real Word list paragraph
+                if (Regex.IsMatch(trimmedLine, @"^\s*(?:\d+[.)]|[-*•])\s+"))
                 {
-                    body.AppendChild(RtlPara(CleanMarkdownLine(trimmedLine)));
+                    body.AppendChild(RtlListPara(CleanMarkdownLine(trimmedLine)));
                     i++;
                     continue;
                 }
@@ -584,7 +688,7 @@ namespace DocumentAiGenerator.Services
                 var name = proc["الاسم"];
 
                 // ── إجراء العمل (name) ──
-                body.AppendChild(RtlHeading($"إجراء العمل ({name})", "16", bold: true, styleId: "Heading1"));
+                body.AppendChild(RtlHeading($"إجراء العمل ({name})", "32", bold: true, styleId: "Heading1"));
 
                 int subIdx = 1;
 
@@ -717,22 +821,21 @@ namespace DocumentAiGenerator.Services
             var m = new TableCellMargin();
             m.AppendChild(new TopMargin    { Width = "80",  Type = TableWidthUnitValues.Dxa });
             m.AppendChild(new BottomMargin { Width = "80",  Type = TableWidthUnitValues.Dxa });
-            m.AppendChild(new StartMargin  { Width = "120", Type = TableWidthUnitValues.Dxa });
-            m.AppendChild(new EndMargin    { Width = "120", Type = TableWidthUnitValues.Dxa });
+            m.AppendChild(new LeftMargin  { Width = "120", Type = TableWidthUnitValues.Dxa });
+            m.AppendChild(new RightMargin    { Width = "120", Type = TableWidthUnitValues.Dxa });
             tcp.AppendChild(m);
             tc.AppendChild(tcp);
 
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             ppr.AppendChild(new SpacingBetweenLines { After = "0", Line = "240", LineRule = LineSpacingRuleValues.Auto });
             para.AppendChild(ppr);
 
             var run = new Run();
             var rpr = new RunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            rpr.AppendChild(new FontSize { Val = "20" }); rpr.AppendChild(new FontSizeComplexScript { Val = "20" });
+            rpr.AppendChild(new FontSize { Val = "22" }); rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
             rpr.AppendChild(new Bold()); rpr.AppendChild(new BoldComplexScript());
             rpr.AppendChild(new RightToLeftText());
             run.AppendChild(rpr);
@@ -752,15 +855,14 @@ namespace DocumentAiGenerator.Services
             var m = new TableCellMargin();
             m.AppendChild(new TopMargin    { Width = "80",  Type = TableWidthUnitValues.Dxa });
             m.AppendChild(new BottomMargin { Width = "80",  Type = TableWidthUnitValues.Dxa });
-            m.AppendChild(new StartMargin  { Width = "120", Type = TableWidthUnitValues.Dxa });
-            m.AppendChild(new EndMargin    { Width = "120", Type = TableWidthUnitValues.Dxa });
+            m.AppendChild(new LeftMargin  { Width = "120", Type = TableWidthUnitValues.Dxa });
+            m.AppendChild(new RightMargin    { Width = "120", Type = TableWidthUnitValues.Dxa });
             tcp.AppendChild(m);
             tc.AppendChild(tcp);
 
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             ppr.AppendChild(new SpacingBetweenLines { After = "0", Line = "240", LineRule = LineSpacingRuleValues.Auto });
             para.AppendChild(ppr);
 
@@ -769,10 +871,10 @@ namespace DocumentAiGenerator.Services
                 var run = new Run();
                 var rpr = new RunProperties();
                 rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-                rpr.AppendChild(new FontSize { Val = "20" }); rpr.AppendChild(new FontSizeComplexScript { Val = "20" });
+                rpr.AppendChild(new FontSize { Val = "22" }); rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
                 rpr.AppendChild(new RightToLeftText());
                 run.AppendChild(rpr);
-                var parts = text.Split('\n');
+                var parts = HtmlLineBreak.Replace(text, "\n").Split('\n');
                 for (int i = 0; i < parts.Length; i++)
                 {
                     if (i > 0) run.AppendChild(new Break());
@@ -788,6 +890,12 @@ namespace DocumentAiGenerator.Services
         // ── JSON rendering ────────────────────────────────────────────────────
 
         private static bool IsJsonArray(string s) => s.StartsWith('[') && s.EndsWith(']');
+
+        private static readonly Regex ListItemMarker = new(@"^\s*(?:\d+\s*[.)\-]|[-*•])\s+", RegexOptions.Compiled);
+        // Drafts sometimes put HTML line breaks inside table cells; Word needs real breaks, not literal "<br>" text.
+        private static readonly Regex HtmlLineBreak = new(@"<br\s*/?>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex MarkdownHeadingLine = new(@"^\s*#{1,6}\s", RegexOptions.Compiled);
+        private static readonly Regex LeadingHeading = new(@"^\s*#{1,6}\s+([^\n]+)\n*", RegexOptions.Compiled);
 
         private static readonly Dictionary<string, string> ListFieldHeaders =
             new(StringComparer.OrdinalIgnoreCase)
@@ -811,12 +919,12 @@ namespace DocumentAiGenerator.Services
                 if (first.ValueKind == JsonValueKind.String)
                 {
                     // Render as numbered List Paragraph paragraphs (matches reference BRS format)
-                    int num = 1;
                     foreach (var el in arr.EnumerateArray())
                     {
-                        var txt = el.GetString() ?? "";
-                        if (!string.IsNullOrWhiteSpace(txt))
-                            body.AppendChild(RtlListPara($"{num++}. {txt}"));
+                        // Items may carry their own numbering or a copied heading («## الأهداف»); Word numbers them.
+                        var txt = ListItemMarker.Replace(el.GetString() ?? "", "").Trim();
+                        if (string.IsNullOrWhiteSpace(txt) || MarkdownHeadingLine.IsMatch(txt)) continue;
+                        body.AppendChild(RtlListPara(txt));
                     }
                     return;
                 }
@@ -922,8 +1030,8 @@ namespace DocumentAiGenerator.Services
             var margins = new TableCellMargin();
             margins.AppendChild(new TopMargin { Width = "80", Type = TableWidthUnitValues.Dxa });
             margins.AppendChild(new BottomMargin { Width = "80", Type = TableWidthUnitValues.Dxa });
-            margins.AppendChild(new StartMargin { Width = "120", Type = TableWidthUnitValues.Dxa });
-            margins.AppendChild(new EndMargin { Width = "120", Type = TableWidthUnitValues.Dxa });
+            margins.AppendChild(new LeftMargin { Width = "120", Type = TableWidthUnitValues.Dxa });
+            margins.AppendChild(new RightMargin { Width = "120", Type = TableWidthUnitValues.Dxa });
             tcp.AppendChild(margins);
             tc.AppendChild(tcp);
 
@@ -931,7 +1039,6 @@ namespace DocumentAiGenerator.Services
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             ppr.AppendChild(new SpacingBetweenLines { After = "0", Line = "240", LineRule = LineSpacingRuleValues.Auto });
             para.AppendChild(ppr);
 
@@ -940,8 +1047,8 @@ namespace DocumentAiGenerator.Services
                 var run = new Run();
                 var rpr = new RunProperties();
                 rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-                rpr.AppendChild(new FontSize { Val = "20" });
-                rpr.AppendChild(new FontSizeComplexScript { Val = "20" });
+                rpr.AppendChild(new FontSize { Val = "22" });
+                rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
                 rpr.AppendChild(new RightToLeftText());
                 if (isHeader)
                 {
@@ -951,7 +1058,7 @@ namespace DocumentAiGenerator.Services
                 }
                 run.AppendChild(rpr);
                 // Split on newlines for multi-line cells
-                var parts = text.Split('\n');
+                var parts = HtmlLineBreak.Replace(text, "\n").Split('\n');
                 for (int i = 0; i < parts.Length; i++)
                 {
                     if (i > 0) run.AppendChild(new Break());
@@ -1017,12 +1124,11 @@ namespace DocumentAiGenerator.Services
 
         // ── Paragraph helpers ─────────────────────────────────────────────────
 
-        private static Paragraph RtlPara(string text, string? fontSize = "22")
+        private static Paragraph RtlPara(string text, string? fontSize = "24")
         {
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             ppr.AppendChild(new SpacingBetweenLines { After = "80", Line = "300", LineRule = LineSpacingRuleValues.Auto });
             para.AppendChild(ppr);
 
@@ -1048,17 +1154,20 @@ namespace DocumentAiGenerator.Services
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
             ppr.AppendChild(new ParagraphStyleId { Val = "ListParagraph" });
+            // Word numbers the items, so callers pass plain text without "1." prefixes
+            ppr.AppendChild(new NumberingProperties(
+                new NumberingLevelReference { Val = 0 },
+                new NumberingId { Val = ListNumberingId }));
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
-            ppr.AppendChild(new Indentation { Right = "360" });
+            ppr.AppendChild(new Indentation { Left = "360" });
             ppr.AppendChild(new SpacingBetweenLines { After = "60", Line = "276", LineRule = LineSpacingRuleValues.Auto });
             para.AppendChild(ppr);
 
             var run = new Run();
             var rpr = new RunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            rpr.AppendChild(new FontSize { Val = "22" });
-            rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
+            rpr.AppendChild(new FontSize { Val = "24" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "24" });
             rpr.AppendChild(new RightToLeftText());
             run.AppendChild(rpr);
             run.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
@@ -1070,7 +1179,7 @@ namespace DocumentAiGenerator.Services
         //   pStyle → keepNext → ... → bidi → spacing → ind → ... → jc
         // If we append out of order, Word silently drops or misapplies them — which is what
         // caused headings to render LEFT-aligned in spite of our explicit Justification.Right.
-        private static Paragraph RtlHeading(string text, string fontSize = "28", bool bold = true, string? styleId = null)
+        private static Paragraph RtlHeading(string text, string fontSize = "32", bool bold = true, string? styleId = null)
         {
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
@@ -1078,7 +1187,6 @@ namespace DocumentAiGenerator.Services
                 ppr.AppendChild(new ParagraphStyleId { Val = styleId });
             ppr.AppendChild(new BiDi());
             ppr.AppendChild(new SpacingBetweenLines { Before = "480", After = "120", Line = "276", LineRule = LineSpacingRuleValues.Auto });
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             para.AppendChild(ppr);
 
             var run = new Run();
@@ -1095,23 +1203,23 @@ namespace DocumentAiGenerator.Services
             return para;
         }
 
-        // Direct-formatted (no built-in style) so Word's locale-defaulting on "heading 2"
-        // can't override our right alignment.
+        // Heading2 style carries the outline level and the "1.1." numbering, so the paragraph must
+        // reference the style; the direct formatting after it keeps our RTL alignment.
         private static Paragraph RtlHeading2(string text)
         {
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
+            ppr.AppendChild(new ParagraphStyleId { Val = "Heading2" });
             ppr.AppendChild(new BiDi());
             ppr.AppendChild(new SpacingBetweenLines { Before = "160", After = "80", Line = "360", LineRule = LineSpacingRuleValues.Auto });
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             para.AppendChild(ppr);
 
             var run = new Run();
             var rpr = new RunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
             rpr.AppendChild(new Color { Val = ColorHeading2 });
-            rpr.AppendChild(new FontSize { Val = "24" });
-            rpr.AppendChild(new FontSizeComplexScript { Val = "24" });
+            rpr.AppendChild(new FontSize { Val = "28" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "28" });
             rpr.AppendChild(new RightToLeftText());
             run.AppendChild(rpr);
             run.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
@@ -1119,21 +1227,45 @@ namespace DocumentAiGenerator.Services
             return para;
         }
 
-        // Sub-heading inside an activity / section — same direct-formatting approach as Heading2.
-        private static Paragraph RtlSubHeading(string text)
+        // Unnumbered heading for the cover page and the table-of-contents title, which sit
+        // outside the numbered outline.
+        private static Paragraph RtlPlainHeading(string text)
         {
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new SpacingBetweenLines { Before = "120", After = "40", Line = "360", LineRule = LineSpacingRuleValues.Auto });
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
+            ppr.AppendChild(new SpacingBetweenLines { Before = "160", After = "80", Line = "360", LineRule = LineSpacingRuleValues.Auto });
             para.AppendChild(ppr);
 
             var run = new Run();
             var rpr = new RunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            rpr.AppendChild(new FontSize { Val = "22" });
-            rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
+            rpr.AppendChild(new Color { Val = ColorHeading2 });
+            rpr.AppendChild(new FontSize { Val = "28" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "28" });
+            rpr.AppendChild(new Bold()); rpr.AppendChild(new BoldComplexScript());
+            rpr.AppendChild(new RightToLeftText());
+            run.AppendChild(rpr);
+            run.AppendChild(new Text(text) { Space = SpaceProcessingModeValues.Preserve });
+            para.AppendChild(run);
+            return para;
+        }
+
+        // Third-level heading (Heading3 style → appears in the TOC, not numbered by the main list).
+        private static Paragraph RtlSubHeading(string text)
+        {
+            var para = new Paragraph();
+            var ppr = new ParagraphProperties();
+            ppr.AppendChild(new ParagraphStyleId { Val = "Heading3" });
+            ppr.AppendChild(new BiDi());
+            ppr.AppendChild(new SpacingBetweenLines { Before = "120", After = "40", Line = "360", LineRule = LineSpacingRuleValues.Auto });
+            para.AppendChild(ppr);
+
+            var run = new Run();
+            var rpr = new RunProperties();
+            rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
+            rpr.AppendChild(new FontSize { Val = "26" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "26" });
             rpr.AppendChild(new Bold()); rpr.AppendChild(new BoldComplexScript());
             rpr.AppendChild(new RightToLeftText());
             rpr.AppendChild(new Color { Val = ColorHeading2 });
@@ -1146,6 +1278,9 @@ namespace DocumentAiGenerator.Services
         private static Paragraph PageBreakPara()
         {
             var para = new Paragraph();
+            var ppr = new ParagraphProperties();
+            ppr.AppendChild(new BiDi());
+            para.AppendChild(ppr);
             var run = new Run();
             run.AppendChild(new Break { Type = BreakValues.Page });
             para.AppendChild(run);
@@ -1156,6 +1291,7 @@ namespace DocumentAiGenerator.Services
         {
             var para = new Paragraph();
             var ppr = new ParagraphProperties();
+            ppr.AppendChild(new BiDi());
             ppr.AppendChild(new SpacingBetweenLines { After = "80" });
             para.AppendChild(ppr);
             return para;
@@ -1172,8 +1308,8 @@ namespace DocumentAiGenerator.Services
             {
                 Top = 1440,
                 Bottom = 1440,
-                Left = 1800,   // reference: 1800 dxa (~3.17 cm)
-                Right = 1800,
+                Left = 1440,   // reference BRS: 1440 dxa (2.54 cm) — gives the same content width
+                Right = 1440,
                 Header = 708,
                 Footer = 708,
             });
@@ -1194,7 +1330,6 @@ namespace DocumentAiGenerator.Services
             var hdrPara = new Paragraph();
             var hdrPpr = new ParagraphProperties();
             hdrPpr.AppendChild(new BiDi());
-            hdrPpr.AppendChild(new Justification { Val = JustificationValues.Right });
             hdrPpr.AppendChild(new ParagraphBorders(
                 new BottomBorder { Val = BorderValues.Single, Color = ColorBorder, Size = 4, Space = 0 }));
             hdrPara.AppendChild(hdrPpr);
@@ -1202,7 +1337,7 @@ namespace DocumentAiGenerator.Services
             RunProperties MakeHdrRpr() {
                 var r = new RunProperties();
                 r.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-                r.AppendChild(new FontSize { Val = "18" }); r.AppendChild(new FontSizeComplexScript { Val = "18" });
+                r.AppendChild(new FontSize { Val = "20" }); r.AppendChild(new FontSizeComplexScript { Val = "20" });
                 r.AppendChild(new Color { Val = "6B7280" });
                 r.AppendChild(new RightToLeftText());
                 return r;
@@ -1245,7 +1380,7 @@ namespace DocumentAiGenerator.Services
             // Org name + separator text
             var ftrRpr = new RunProperties();
             ftrRpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            ftrRpr.AppendChild(new FontSize { Val = "18" }); ftrRpr.AppendChild(new FontSizeComplexScript { Val = "18" });
+            ftrRpr.AppendChild(new FontSize { Val = "20" }); ftrRpr.AppendChild(new FontSizeComplexScript { Val = "20" });
             ftrRpr.AppendChild(new Color { Val = "6B7280" });
             var ftrTxt = new Run();
             ftrTxt.AppendChild((RunProperties)ftrRpr.CloneNode(true));
@@ -1301,6 +1436,7 @@ namespace DocumentAiGenerator.Services
                 DefaultStyle(),
                 Heading1Style(),
                 Heading2Style(),
+                Heading3Style(),
                 ListParagraphStyle()
             );
             stylesPart.Styles.Save();
@@ -1314,12 +1450,11 @@ namespace DocumentAiGenerator.Services
             // OOXML schema order: bidi → spacing → jc.
             var ppr = new StyleParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             style.AppendChild(ppr);
             var rpr = new StyleRunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            rpr.AppendChild(new FontSize { Val = "22" });
-            rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
+            rpr.AppendChild(new FontSize { Val = "24" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "24" });
             rpr.AppendChild(new RightToLeftText());
             style.AppendChild(rpr);
             return style;
@@ -1335,6 +1470,152 @@ namespace DocumentAiGenerator.Services
             settingsPart.Settings.Save();
         }
 
+        // The reference BRS numbers its section headings from one multilevel list (1. / 1.1. / 1.1.1.).
+        /// <summary>
+        /// Gives every run of numbered items its own numbering instance, so each list starts at 1 again. Returns how
+        /// many instances are needed.
+        /// </summary>
+        private static int RestartListNumbering(Body body)
+        {
+            var lists = 0;
+            var inList = false;
+            foreach (var paragraph in body.Elements<Paragraph>())
+            {
+                // Paragraphs are visited before they are renumbered, so every item still carries the shared id.
+                var numberingId = paragraph.ParagraphProperties?.NumberingProperties?.NumberingId;
+                if (numberingId?.Val is null || numberingId.Val != ListNumberingId)
+                {
+                    inList = false;
+                    continue;
+                }
+                if (!inList)
+                {
+                    inList = true;
+                    lists++;
+                }
+                numberingId!.Val = ListNumberingId + lists - 1;
+            }
+            return lists;
+        }
+
+        /// <summary>Numbering instances 2..n, one per list, all pointing at the same list definition.</summary>
+        private static void AddListNumberingInstances(MainDocumentPart mainPart, int lists)
+        {
+            var numbering = mainPart.NumberingDefinitionsPart?.Numbering;
+            if (numbering is null) return;
+            for (var i = 1; i < lists; i++)
+            {
+                numbering.AppendChild(new NumberingInstance(new AbstractNumId { Val = 1 })
+                {
+                    NumberID = ListNumberingId + i
+                });
+            }
+            numbering.Save();
+        }
+
+        private const int HeadingNumberingId = 1;
+        private const int ListNumberingId = 2;
+        private const int ListFieldType = 7;   // Fields.FieldType for list fields
+
+        private static void AddNumbering(MainDocumentPart mainPart)
+        {
+            var abstractNum = new AbstractNum { AbstractNumberId = 0 };
+            abstractNum.AppendChild(new MultiLevelType { Val = MultiLevelValues.Multilevel });
+
+            for (int lvl = 0; lvl < 3; lvl++)
+            {
+                // "%1." , "%1.%2." , "%1.%2.%3."
+                var levelText = string.Concat(Enumerable.Range(1, lvl + 1).Select(i => $"%{i}."));
+                var level = new Level { LevelIndex = lvl };
+                // CT_Lvl child order: start → numFmt → lvlText → lvlJc → pPr
+                level.AppendChild(new StartNumberingValue { Val = 1 });
+                level.AppendChild(new NumberingFormat { Val = NumberFormatValues.Decimal });
+                level.AppendChild(new LevelText { Val = levelText });
+                level.AppendChild(new LevelJustification { Val = LevelJustificationValues.Right });
+                var lvlPpr = new PreviousParagraphProperties();
+                lvlPpr.AppendChild(new Indentation { Left = (555 + lvl * 180).ToString(), Hanging = "555" });
+                level.AppendChild(lvlPpr);
+                // Without w:rtl the number run is laid out as LTR inside an RTL heading, which put
+                // «1.» / «4.2» on the wrong side of the title. CT_Lvl order: … → pPr → rPr.
+                var lvlRpr = new NumberingSymbolRunProperties();
+                lvlRpr.AppendChild(new RightToLeftText());
+                level.AppendChild(lvlRpr);
+                abstractNum.AppendChild(level);
+            }
+
+            // Second list: plain numbered items inside a section (objectives, assumptions, …)
+            var listAbstract = new AbstractNum { AbstractNumberId = 1 };
+            listAbstract.AppendChild(new MultiLevelType { Val = MultiLevelValues.SingleLevel });
+            var listLevel = new Level { LevelIndex = 0 };
+            listLevel.AppendChild(new StartNumberingValue { Val = 1 });
+            listLevel.AppendChild(new NumberingFormat { Val = NumberFormatValues.Decimal });
+            listLevel.AppendChild(new LevelText { Val = "%1." });
+            listLevel.AppendChild(new LevelJustification { Val = LevelJustificationValues.Right });
+            var listLevelPpr = new PreviousParagraphProperties();
+            listLevelPpr.AppendChild(new Indentation { Left = "720", Hanging = "360" });
+            listLevel.AppendChild(listLevelPpr);
+            var listLevelRpr = new NumberingSymbolRunProperties();
+            listLevelRpr.AppendChild(new RightToLeftText());
+            listLevel.AppendChild(listLevelRpr);
+            listAbstract.AppendChild(listLevel);
+
+            var part = mainPart.AddNewPart<NumberingDefinitionsPart>();
+            part.Numbering = new Numbering(
+                abstractNum,
+                listAbstract,
+                new NumberingInstance(new AbstractNumId { Val = 0 }) { NumberID = HeadingNumberingId },
+                new NumberingInstance(new AbstractNumId { Val = 1 }) { NumberID = ListNumberingId });
+            part.Numbering.Save();
+        }
+
+        // TOC field; Word fills it in on open because the field is marked dirty.
+        private static void BuildTableOfContents(Body body)
+        {
+            body.AppendChild(RtlHeading("الفهرس", "32", bold: true));
+
+            var para = new Paragraph();
+            var ppr = new ParagraphProperties();
+            ppr.AppendChild(new BiDi());
+            para.AppendChild(ppr);
+
+            var placeholder = new Run();
+            var rpr = new RunProperties();
+            rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
+            rpr.AppendChild(new Color { Val = "6B7280" });
+            rpr.AppendChild(new FontSize { Val = "22" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
+            rpr.AppendChild(new RightToLeftText());
+            placeholder.AppendChild(rpr);
+            placeholder.AppendChild(new Text("لتحديث الفهرس: اضغط داخله ثم F9") { Space = SpaceProcessingModeValues.Preserve });
+
+            var field = new SimpleField { Instruction = " TOC \\o \"1-3\" \\h \\z \\u ", Dirty = true };
+            field.AppendChild(placeholder);
+            para.AppendChild(field);
+            body.AppendChild(para);
+        }
+
+        private static Style Heading3Style()
+        {
+            var style = new Style { Type = StyleValues.Paragraph, StyleId = "Heading3" };
+            style.AppendChild(new StyleName { Val = "heading 3" });
+            style.AppendChild(new BasedOn { Val = "Normal" });
+            var ppr = new StyleParagraphProperties();
+            ppr.AppendChild(new KeepNext());
+            ppr.AppendChild(new OutlineLevel { Val = 2 });
+            ppr.AppendChild(new BiDi());
+            ppr.AppendChild(new SpacingBetweenLines { Before = "120", After = "40", Line = "360", LineRule = LineSpacingRuleValues.Auto });
+            style.AppendChild(ppr);
+            var rpr = new StyleRunProperties();
+            rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
+            rpr.AppendChild(new FontSize { Val = "24" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "24" });
+            rpr.AppendChild(new Bold()); rpr.AppendChild(new BoldComplexScript());
+            rpr.AppendChild(new Color { Val = ColorHeading1 });
+            rpr.AppendChild(new RightToLeftText());
+            style.AppendChild(rpr);
+            return style;
+        }
+
         private static Style Heading1Style()
         {
             var style = new Style { Type = StyleValues.Paragraph, StyleId = "Heading1" };
@@ -1344,14 +1625,17 @@ namespace DocumentAiGenerator.Services
             var ppr = new StyleParagraphProperties();
             ppr.AppendChild(new KeepNext());
             ppr.AppendChild(new OutlineLevel { Val = 0 });
+            // Auto numbering "1." / "2." from the multilevel list added by AddNumbering
+            ppr.AppendChild(new NumberingProperties(
+                new NumberingLevelReference { Val = 0 },
+                new NumberingId { Val = HeadingNumberingId }));
             ppr.AppendChild(new BiDi());
             ppr.AppendChild(new SpacingBetweenLines { Before = "480", After = "120", Line = "276", LineRule = LineSpacingRuleValues.Auto });
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             style.AppendChild(ppr);
             var rpr = new StyleRunProperties();
             rpr.AppendChild(new RunFonts { Ascii = HeadingFont, HighAnsi = HeadingFont, ComplexScript = HeadingFont });
-            rpr.AppendChild(new FontSize { Val = "28" });           // 14pt
-            rpr.AppendChild(new FontSizeComplexScript { Val = "28" });
+            rpr.AppendChild(new FontSize { Val = "32" });           // 16pt
+            rpr.AppendChild(new FontSizeComplexScript { Val = "32" });
             rpr.AppendChild(new Bold()); rpr.AppendChild(new BoldComplexScript());
             rpr.AppendChild(new Color { Val = ColorHeading1 });
             // Force RTL on every run so headings remain right-aligned even when Word
@@ -1369,14 +1653,17 @@ namespace DocumentAiGenerator.Services
             var ppr = new StyleParagraphProperties();
             ppr.AppendChild(new KeepNext());
             ppr.AppendChild(new OutlineLevel { Val = 1 });
+            // Auto numbering "1.1." from the same multilevel list
+            ppr.AppendChild(new NumberingProperties(
+                new NumberingLevelReference { Val = 1 },
+                new NumberingId { Val = HeadingNumberingId }));
             ppr.AppendChild(new BiDi());
             ppr.AppendChild(new SpacingBetweenLines { Before = "160", After = "80", Line = "360", LineRule = LineSpacingRuleValues.Auto });
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
             style.AppendChild(ppr);
             var rpr = new StyleRunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            rpr.AppendChild(new FontSize { Val = "24" });           // 12pt
-            rpr.AppendChild(new FontSizeComplexScript { Val = "24" });
+            rpr.AppendChild(new FontSize { Val = "28" });           // 14pt
+            rpr.AppendChild(new FontSizeComplexScript { Val = "28" });
             rpr.AppendChild(new Color { Val = ColorHeading2 });
             // Reference Heading2 is NOT bold (only color distinguishes it)
             rpr.AppendChild(new RightToLeftText());
@@ -1391,13 +1678,12 @@ namespace DocumentAiGenerator.Services
             style.AppendChild(new BasedOn { Val = "Normal" });
             var ppr = new StyleParagraphProperties();
             ppr.AppendChild(new BiDi());
-            ppr.AppendChild(new Justification { Val = JustificationValues.Right });
-            ppr.AppendChild(new Indentation { Right = "360" });
+            ppr.AppendChild(new Indentation { Left = "360" });
             style.AppendChild(ppr);
             var rpr = new StyleRunProperties();
             rpr.AppendChild(new RunFonts { Ascii = ArabicFont, HighAnsi = ArabicFont, ComplexScript = ArabicFont });
-            rpr.AppendChild(new FontSize { Val = "22" });
-            rpr.AppendChild(new FontSizeComplexScript { Val = "22" });
+            rpr.AppendChild(new FontSize { Val = "26" });
+            rpr.AppendChild(new FontSizeComplexScript { Val = "26" });
             rpr.AppendChild(new RightToLeftText());
             style.AppendChild(rpr);
             return style;

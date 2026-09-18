@@ -6,6 +6,7 @@ using DocumentAiGenerator.Models;
 using DocumentAiGenerator.Repositories;
 using System.Security.Claims;
 using System.Text.Json;
+using static DocumentAiGenerator.Services.UcAgentMapping;
 
 namespace DocumentAiGenerator.Controllers
 {
@@ -16,7 +17,7 @@ namespace DocumentAiGenerator.Controllers
         private readonly IDocxGeneratorService _docxGeneratorService;
         private readonly GeneratedDocumentRepository _generatedDocumentRepository;
         private readonly IVersioningService _versioningService;
-        private readonly IQualityAnalysisService _qualityAnalysisService;
+        private readonly QualityReviewProcessor _qualityReviews;
         private readonly WizardStateService _wizardStateService;
         private readonly IContextBuilderService _contextBuilderService;
         private readonly AiOrchestrationService _aiOrchestrationService;
@@ -28,13 +29,14 @@ namespace DocumentAiGenerator.Controllers
         private readonly N8nService _n8nService;
         private readonly SseConnectionManager _sse;
         private readonly BackgroundAiProcessor _bgAi;
+        private readonly UseCaseAgentRunner _ucAgents;
 
         public ChatController(
             ChatService chatService,
             IDocxGeneratorService docxGeneratorService,
             GeneratedDocumentRepository generatedDocumentRepository,
             IVersioningService versioningService,
-            IQualityAnalysisService qualityAnalysisService,
+            QualityReviewProcessor qualityReviews,
             WizardStateService wizardStateService,
             IContextBuilderService contextBuilderService,
             AiOrchestrationService aiOrchestrationService,
@@ -45,13 +47,14 @@ namespace DocumentAiGenerator.Controllers
             UseCaseRepository ucRepo,
             N8nService n8nService,
             SseConnectionManager sse,
-            BackgroundAiProcessor bgAi)
+            BackgroundAiProcessor bgAi,
+            UseCaseAgentRunner ucAgents)
         {
             _chatService = chatService;
             _docxGeneratorService = docxGeneratorService;
             _generatedDocumentRepository = generatedDocumentRepository;
             _versioningService = versioningService;
-            _qualityAnalysisService = qualityAnalysisService;
+            _qualityReviews = qualityReviews;
             _wizardStateService = wizardStateService;
             _contextBuilderService = contextBuilderService;
             _aiOrchestrationService = aiOrchestrationService;
@@ -63,6 +66,7 @@ namespace DocumentAiGenerator.Controllers
             _n8nService = n8nService;
             _sse = sse;
             _bgAi = bgAi;
+            _ucAgents = ucAgents;
         }
 
         #region Helper Methods
@@ -82,33 +86,6 @@ namespace DocumentAiGenerator.Controllers
             return session != null;
         }
 
-        private static readonly JsonSerializerOptions _jsonCI = new() { PropertyNameCaseInsensitive = true };
-
-        private static T? TryParseAs<T>(object? data) where T : class
-        {
-            if (data == null) return null;
-            try { return JsonSerializer.Deserialize<T>(JsonSerializer.Serialize(data), _jsonCI); }
-            catch { return null; }
-        }
-
-        private static List<T>? TryParseList<T>(object? data, string? wrapperKey = null)
-        {
-            if (data == null) return null;
-            try
-            {
-                var json = JsonSerializer.Serialize(data);
-                if (json.TrimStart().StartsWith('['))
-                    return JsonSerializer.Deserialize<List<T>>(json, _jsonCI);
-                if (wrapperKey != null)
-                {
-                    using var doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty(wrapperKey, out var arr))
-                        return JsonSerializer.Deserialize<List<T>>(arr.GetRawText(), _jsonCI);
-                }
-            }
-            catch { }
-            return null;
-        }
         #endregion
 
         #region MVC Views
@@ -383,17 +360,10 @@ namespace DocumentAiGenerator.Controllers
 
                 var format = (request.Format ?? "markdown").ToLowerInvariant();
 
-                // T061: Auto-review before generation when configured (US5)
-                var autoReview = _configuration.GetValue<bool>("QualitySettings:AutoReviewOnGenerate");
-                var skipReview = request.SkipReview;
-                if (autoReview && !skipReview)
-                {
-                    try { await _qualityAnalysisService.RunReviewAsync(sessionId); }
-                    catch (Exception reviewEx)
-                    {
-                        _logger.LogWarning(reviewEx, "Auto quality review failed for session {SessionId}, continuing with generation", sessionId);
-                    }
-                }
+                // T061: Auto-review on generation when configured (US5). It runs in the background: the file is built
+                // from the stored values either way, and the review model must not delay the download.
+                if (_configuration.GetValue<bool>("QualitySettings:AutoReviewOnGenerate") && !request.SkipReview)
+                    _qualityReviews.Start(sessionId);
 
                 // T034: DOCX / PDF generation path (US2)
                 if (format is "docx" or "pdf")
@@ -416,8 +386,11 @@ namespace DocumentAiGenerator.Controllers
                         ext = "docx";
                     }
 
-                    // Persist generated bytes to DB
-                    var document = await _chatService.GenerateDynamicDocumentAsync(sessionId, userId, request);
+                    // Persist generated bytes to DB. The file is rendered from the stored field values, so the document
+                    // record is only looked up: re-running every field through the AI here took minutes and overwrote
+                    // the drafted and analyst-edited content after the file had already been built.
+                    var document = await _generatedDocumentRepository.GetDocumentBySessionIdAsync(sessionId)
+                                   ?? throw new InvalidOperationException($"Document record not found for session {sessionId}.");
                     await _generatedDocumentRepository.SaveDocumentBytesAsync(
                         document.Id, fileBytes, format, fileBytes.Length);
 
@@ -512,13 +485,6 @@ namespace DocumentAiGenerator.Controllers
                 _logger.LogError(ex, "Error getting sections for document type {TemplateId}", templateId);
                 return StatusCode(500, new { error = "حدث خطأ أثناء جلب قوالب الوثائق" });
             }
-        }
-
-        [AllowAnonymous][HttpGet("api/dev/docx/{sessionId}")]
-        public async Task<IActionResult> DevDocx(string sessionId)
-        {
-            var b = await _docxGeneratorService.GenerateDocxAsync(sessionId, new DocxGenerationOptions { Format = "docx" });
-            return File(b, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", $"BRD_{sessionId}.docx");
         }
 
         /// <summary>
@@ -797,39 +763,6 @@ namespace DocumentAiGenerator.Controllers
 
         #endregion
 
-        // ── Field AI Instructions (read-only, any authenticated user) ────────
-
-        [HttpGet("api/chat/fields/{fieldCode}/ai-instructions")]
-        public async Task<IActionResult> GetFieldAiInstructions(string fieldCode,
-            [FromServices] PromptRepository promptRepository)
-        {
-            try
-            {
-                var prompt = await promptRepository.GetFieldPromptAsync(fieldCode);
-                if (prompt == null)
-                    return Ok(new { success = true, data = (object?)null });
-
-                return Ok(new
-                {
-                    success = true,
-                    data = new
-                    {
-                        prompt.FieldCode,
-                        prompt.DisplayName,
-                        enhancedPrompt = prompt.EnhancedPrompt,
-                        modelHint = prompt.ModelHint,
-                        outputFormat = prompt.OutputFormat,
-                        exampleOutput = prompt.ExampleOutput
-                    }
-                });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Error loading AI instructions for {FieldCode}", fieldCode);
-                return BadRequest(new { success = false, error = ex.Message });
-            }
-        }
-
         // ── Upload & Parse: Extract text from uploaded DOCX ──────────────────
 
         [HttpPost]
@@ -910,27 +843,66 @@ namespace DocumentAiGenerator.Controllers
                     request.DisplayName,
                     request.SectionName);
 
-                // Create a field DTO for the orchestration service
+                // Every write path is keyed by GeneratedFields.Id, and n8n needs the session id. Without
+                // both, the enhanced text was produced and then dropped — the field span forever.
+                var stored = await _generatedDocumentRepository.GetGeneratedFieldAsync(request.SessionId, request.FieldId);
+                if (stored == null)
+                    return NotFound(new { success = false, error = "الحقل غير موجود في هذه الجلسة" });
+
                 var fieldDto = new GeneratedDocumentFieldDto
                 {
+                    GeneratedFieldId = stored.GeneratedFieldId,
+                    SessionId = request.SessionId,
+                    SectionId = stored.SectionId,
                     FieldId = request.FieldId,
                     FieldCode = request.FieldCode,
                     DisplayName = request.DisplayName,
                     FieldValue = request.FieldValue ?? "",
+                    DataProcessingTypeId = stored.DataProcessingTypeId,
                     Prompt = "" // Will be loaded from DB by prompt repository
                 };
 
-                // Call AI orchestration service
+                await _generatedDocumentRepository.UpdateFieldAiStatusAsync(stored.GeneratedFieldId, 1);
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
                 var result = await _aiOrchestrationService.EnhanceFieldAsync(
                     fieldDto,
                     contextFields,
                     request.ProjectName,
                     request.DocumentType);
+                sw.Stop();
 
-                if (!result.Success)
+                if (!result.Success || string.IsNullOrWhiteSpace(result.EnhancedValue))
                 {
+                    await _generatedDocumentRepository.UpdateFieldAiStatusAsync(stored.GeneratedFieldId, 3, DateTime.UtcNow);
+                    _sse.Push(userId, "FieldProcessingFailed", new FieldProcessingFailedDto
+                    {
+                        SessionId = request.SessionId,
+                        FieldId = request.FieldId,
+                        SectionId = stored.SectionId ?? 0,
+                        ErrorMessage = result.ErrorMessage ?? "لم يرجع الذكاء الاصطناعي نصاً محسّناً"
+                    });
                     return BadRequest(new { success = false, error = result.ErrorMessage });
                 }
+
+                // Persist and notify exactly like BackgroundAiProcessor, so the browser stops waiting.
+                var camelJson = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+                await _generatedDocumentRepository.UpdateFieldAiResultAsync(
+                    stored.GeneratedFieldId,
+                    result.EnhancedValue,
+                    2,
+                    DateTime.UtcNow,
+                    result.Contradictions?.Count > 0 ? JsonSerializer.Serialize(result.Contradictions, camelJson) : null,
+                    result.Suggestions?.Count > 0 ? JsonSerializer.Serialize(result.Suggestions, camelJson) : null);
+
+                _sse.Push(userId, "FieldProcessingComplete", new FieldProcessingCompleteDto
+                {
+                    SessionId = request.SessionId,
+                    FieldId = request.FieldId,
+                    SectionId = stored.SectionId ?? 0,
+                    EnhancedValue = result.EnhancedValue,
+                    ProcessingTimeMs = (int)sw.ElapsedMilliseconds
+                });
 
                 return Ok(new
                 {
@@ -1255,13 +1227,13 @@ namespace DocumentAiGenerator.Controllers
                     UcRole = Nz2(uc.Role),
                     UcDescription = Nz2(uc.Description),
                     MainData = mainData,
-                    ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : null
+                    ScreenFields = ToAgentFields(uc.ScreenFields)
                 });
 
                 if (!resp.Success)
                     return BadRequest(new { success = false, error = resp.Error });
 
-                var rules = TryParseList<UcBusinessRuleInputDto>(resp.Data, "businessRules");
+                var rules = ParseAgentRules(resp.Data);
                 if (rules != null && rules.Count > 0)
                     await _ucRepo.BatchReplaceBusinessRulesAsync(id, rules);
 
@@ -1302,13 +1274,13 @@ namespace DocumentAiGenerator.Controllers
                     UcRole = Nz3(uc.Role),
                     UcDescription = Nz3(uc.Description),
                     MainData = mainData,
-                    BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : null
+                    BusinessRules = ToAgentRules(uc.BusinessRules)
                 });
 
                 if (!resp.Success)
                     return BadRequest(new { success = false, error = resp.Error });
 
-                var fields = TryParseList<UcScreenFieldInputDto>(resp.Data, "screenFields");
+                var fields = ParseAgentFields(resp.Data);
                 if (fields != null && fields.Count > 0)
                     await _ucRepo.BatchReplaceScreenFieldsAsync(id, fields);
 
@@ -1348,16 +1320,22 @@ namespace DocumentAiGenerator.Controllers
                     UcType = Nz4(uc.UcType),
                     UcRole = Nz4(uc.Role),
                     MainData = mainData,
-                    ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : null,
-                    BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : null
+                    ScreenFields = ToAgentFields(uc.ScreenFields),
+                    BusinessRules = ToAgentRules(uc.BusinessRules)
                 });
 
                 if (!resp.Success)
                     return BadRequest(new { success = false, error = resp.Error });
 
-                var messages = TryParseList<UcSystemMessageInputDto>(resp.Data, "systemMessages");
+                var messages = ParseAgentMessages(resp.Data);
                 if (messages != null && messages.Count > 0)
                     await _ucRepo.BatchReplaceSystemMessagesAsync(id, messages);
+
+                // This agent also returns the screen fields with each field's linked message codes merged in.
+                // Without saving them back, the «الرسائل» column of the screen-field table stays empty.
+                var linkedFields = ParseAgentFields(resp.Data);
+                if (linkedFields != null && linkedFields.Any(f => !string.IsNullOrWhiteSpace(f.FieldTitle)))
+                    await _ucRepo.BatchReplaceScreenFieldsAsync(id, linkedFields);
 
                 return Ok(new { success = true, data = resp.Data, count = messages?.Count ?? 0 });
             }
@@ -1428,7 +1406,7 @@ namespace DocumentAiGenerator.Controllers
                 List<UcBusinessRuleInputDto>? parsedRules = null;
                 if (brResp.Success)
                 {
-                    parsedRules = TryParseList<UcBusinessRuleInputDto>(brResp.Data, "businessRules");
+                    parsedRules = ParseAgentRules(brResp.Data);
                     if (parsedRules != null && parsedRules.Count > 0)
                         await _ucRepo.BatchReplaceBusinessRulesAsync(id, parsedRules);
                     results["businessRules"] = brResp.Data;
@@ -1447,12 +1425,12 @@ namespace DocumentAiGenerator.Controllers
                         UcRole = NzA(uc.Role),
                         UcDescription = NzA(uc.Description),
                         MainData = mainDataResp.Success ? mainDataResp.Data : null,
-                        BusinessRules = parsedRules?.Cast<object>().ToList()
+                        BusinessRules = ToAgentRules(parsedRules)
                     });
 
                     if (sfResp.Success)
                     {
-                        parsedFields = TryParseList<UcScreenFieldInputDto>(sfResp.Data, "screenFields");
+                        parsedFields = ParseAgentFields(sfResp.Data);
                         if (parsedFields != null && parsedFields.Count > 0)
                             await _ucRepo.BatchReplaceScreenFieldsAsync(id, parsedFields);
                         results["screenFields"] = sfResp.Data;
@@ -1471,15 +1449,23 @@ namespace DocumentAiGenerator.Controllers
                     UcType = NzA(uc.UcType),
                     UcRole = NzA(uc.Role),
                     MainData = mainDataResp.Success ? mainDataResp.Data : null,
-                    ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : parsedFields?.Cast<object>().ToList(),
-                    BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : parsedRules?.Cast<object>().ToList()
+                    ScreenFields = uc.ScreenFields.Count > 0 ? ToAgentFields(uc.ScreenFields) : ToAgentFields(parsedFields),
+                    BusinessRules = uc.BusinessRules.Count > 0 ? ToAgentRules(uc.BusinessRules) : ToAgentRules(parsedRules)
                 });
 
                 if (smResp.Success)
                 {
-                    var msgs = TryParseList<UcSystemMessageInputDto>(smResp.Data, "systemMessages");
+                    var msgs = ParseAgentMessages(smResp.Data);
                     if (msgs != null && msgs.Count > 0)
                         await _ucRepo.BatchReplaceSystemMessagesAsync(id, msgs);
+
+                    // The messages agent returns the screen fields with their linked message codes merged in;
+                    // saving them back is what fills the «الرسائل» column of the screen-field table.
+                    // Only when the returned fields still carry their titles — a shape mismatch here would
+                    // otherwise replace good rows with empty ones.
+                    var relinkedFields = ParseAgentFields(smResp.Data);
+                    if (relinkedFields != null && relinkedFields.Any(f => !string.IsNullOrWhiteSpace(f.FieldTitle)))
+                        await _ucRepo.BatchReplaceScreenFieldsAsync(id, relinkedFields);
                     results["systemMessages"] = smResp.Data;
                 }
                 else { results["systemMessagesError"] = smResp.Error; }
@@ -1610,93 +1596,8 @@ namespace DocumentAiGenerator.Controllers
             }
         }
 
-        // Same orchestration as AiAllAgents but reusable inside FinalizeReview.
-        // We re-fetch the UC between agents because each agent persists into the same row.
-        private async Task RunAllAgentsForUcAsync(string sessionId, int ucId, string systemName)
-        {
-            static string? Nz(string? s) => string.IsNullOrWhiteSpace(s) ? null : s;
-
-            var uc = await _ucRepo.GetUseCaseByIdAsync(ucId);
-            if (uc == null) return;
-
-            var mainDataResp = await _n8nService.CallUcMainDataAgentAsync(new UcMainDataAgentRequest
-            {
-                SystemName = systemName,
-                UcTitle = uc.Title,
-                UcDescription = Nz(uc.Description),
-                UcRole = Nz(uc.Role),
-                UcType = Nz(uc.UcType),
-                UcInputs = Nz(uc.Inputs),
-                UcOutputs = Nz(uc.Outputs),
-                UcIntegrationPoints = Nz(uc.IntegrationPoints),
-                UcReporting = Nz(uc.ReportingRequirements),
-                UcNotes = Nz(uc.Notes)
-            });
-            if (mainDataResp.Success)
-            {
-                await _ucRepo.SaveAiEnhancedDataAsync(ucId, JsonSerializer.Serialize(mainDataResp.Data));
-                var upd = TryParseAs<UpdateUseCaseMainDataRequest>(mainDataResp.Data);
-                if (upd != null) await _ucRepo.UpdateUseCaseMainDataAsync(ucId, upd);
-            }
-
-            uc = await _ucRepo.GetUseCaseByIdAsync(ucId) ?? uc;
-
-            var brResp = await _n8nService.CallUcBusinessRulesAgentAsync(new UcBusinessRulesAgentRequest
-            {
-                SystemName = systemName,
-                UcTitle = uc.Title,
-                UcType = Nz(uc.UcType),
-                UcRole = Nz(uc.Role),
-                UcDescription = Nz(uc.Description),
-                MainData = mainDataResp.Success ? mainDataResp.Data : null
-            });
-            List<UcBusinessRuleInputDto>? parsedRules = null;
-            if (brResp.Success)
-            {
-                parsedRules = TryParseList<UcBusinessRuleInputDto>(brResp.Data, "businessRules");
-                if (parsedRules != null && parsedRules.Count > 0)
-                    await _ucRepo.BatchReplaceBusinessRulesAsync(ucId, parsedRules);
-            }
-
-            List<UcScreenFieldInputDto>? parsedFields = null;
-            if (uc.UcType != "action-only")
-            {
-                var sfResp = await _n8nService.CallUcScreenFieldsAgentAsync(new UcScreenFieldsAgentRequest
-                {
-                    SystemName = systemName,
-                    UcTitle = uc.Title,
-                    UcType = Nz(uc.UcType),
-                    UcRole = Nz(uc.Role),
-                    UcDescription = Nz(uc.Description),
-                    MainData = mainDataResp.Success ? mainDataResp.Data : null,
-                    BusinessRules = parsedRules?.Cast<object>().ToList()
-                });
-                if (sfResp.Success)
-                {
-                    parsedFields = TryParseList<UcScreenFieldInputDto>(sfResp.Data, "screenFields");
-                    if (parsedFields != null && parsedFields.Count > 0)
-                        await _ucRepo.BatchReplaceScreenFieldsAsync(ucId, parsedFields);
-                }
-                uc = await _ucRepo.GetUseCaseByIdAsync(ucId) ?? uc;
-            }
-
-            var smResp = await _n8nService.CallUcSystemMessagesAgentAsync(new UcSystemMessagesAgentRequest
-            {
-                SystemName = systemName,
-                UcTitle = uc.Title,
-                UcType = Nz(uc.UcType),
-                UcRole = Nz(uc.Role),
-                MainData = mainDataResp.Success ? mainDataResp.Data : null,
-                ScreenFields = uc.ScreenFields.Count > 0 ? uc.ScreenFields.Cast<object>().ToList() : parsedFields?.Cast<object>().ToList(),
-                BusinessRules = uc.BusinessRules.Count > 0 ? uc.BusinessRules.Cast<object>().ToList() : parsedRules?.Cast<object>().ToList()
-            });
-            if (smResp.Success)
-            {
-                var msgs = TryParseList<UcSystemMessageInputDto>(smResp.Data, "systemMessages");
-                if (msgs != null && msgs.Count > 0)
-                    await _ucRepo.BatchReplaceSystemMessagesAsync(ucId, msgs);
-            }
-        }
+        private Task RunAllAgentsForUcAsync(string sessionId, int ucId, string systemName) =>
+            _ucAgents.RunAllAsync(sessionId, ucId, systemName);
 
         #endregion
     }

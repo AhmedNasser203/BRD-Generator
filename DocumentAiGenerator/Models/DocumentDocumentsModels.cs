@@ -241,6 +241,14 @@ public class Session
     [StringLength(20)]
     public string CurrentFieldType { get; set; } = "regular";
 
+    /// <summary>wizard | conversation (006)</summary>
+    [StringLength(20)]
+    public string CreationMode { get; set; } = SessionCreationModes.Wizard;
+
+    /// <summary>Conversational gathering state JSON (006); served through the conversation API, not raw.</summary>
+    [JsonIgnore]
+    public string? GatheringState { get; set; }
+
     // Navigation properties
     public virtual Template Template { get; set; }
     public virtual List<GeneratedDocument> GeneratedDocuments { get; set; } = new();
@@ -559,6 +567,8 @@ public class GeneratedDocumentFieldDto
     public string? FieldOptions { get; set; }
     public string? AiContradictions { get; set; }
     public string? AiSuggestions { get; set; }
+    /// <summary>agent | ba_edited | null (006)</summary>
+    public string? ValueSource { get; set; }
 }
 
 // ── Context-aware AI (US1) ─────────────────────────────────────────────────

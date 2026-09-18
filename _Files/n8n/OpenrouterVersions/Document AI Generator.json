@@ -1,0 +1,484 @@
+{
+  "id": "EeTEAbkN1breTgnd",
+  "name": "Document AI Generator",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "document-field-processor",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "696be0f7-b6fb-4934-a74e-2b31c3c9a502",
+      "name": "Webhook Start",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        288
+      ],
+      "webhookId": "document-generator-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const req = $json.body || $json;\n\nconst sessionId          = req.sessionId || '';\nconst displayName        = req.displayName || '';\nconst fieldValue         = req.fieldValue || '';\nconst fieldPrompt        = req.prompt || '';\nconst enhancedPrompt     = req.enhancedPrompt || '';\nconst processingType     = parseInt(req.dataProcessingTypeId) || 2;\nconst projectName        = req.projectName || '';\nconst documentType       = req.documentType || 'وثيقة متطلبات الأعمال';\nconst modelHint          = req.modelHint || 'light';\nconst sectionName        = req.sectionName || '';\nconst fieldCode          = req.fieldCode || '';\nconst outputFormat       = req.outputFormat || 'text';\nconst contentTemplate    = req.contentTemplate || '';\nconst exampleOutput      = req.exampleOutput || '';\n\n// Context: previous fields for cross-field awareness\nconst previousFields     = req.previousFields || [];\nconst sameSectionFields  = previousFields.filter(f => f.isSameSection);\nconst otherSectionFields = previousFields.filter(f => !f.isSameSection);\n\n// Use enhancedPrompt if available, fall back to prompt\nconst activePrompt = (enhancedPrompt && enhancedPrompt.trim()) ? enhancedPrompt : fieldPrompt;\n\nreturn {\n  sessionId,\n  displayName,\n  fieldCode,\n  fieldValue,\n  prompt: activePrompt,\n  processingType,\n  projectName,\n  documentType,\n  modelHint,\n  sectionName,\n  outputFormat,\n  contentTemplate,\n  exampleOutput,\n  previousFields,\n  sameSectionFields,\n  otherSectionFields,\n  timestamp: new Date().toISOString()\n};"
+      },
+      "id": "926ac740-1ece-4d13-9425-5108020e4552",
+      "name": "Data Analyzer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -912,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\n\n// Slim same-section context (avoid token bloat)\nconst sameSection = (data.sameSectionFields || [])\n  .map(f => `[${f.fieldDisplayName}]: ${(f.aiEnhancedValue || f.fieldValue || '').substring(0, 250)}`)\n  .join('\\n');\n\n// Very slim cross-section context\nconst otherSections = (data.otherSectionFields || [])\n  .slice(0, 5)\n  .map(f => `[${f.sectionName} > ${f.fieldDisplayName}]: ${(f.aiEnhancedValue || f.fieldValue || '').substring(0, 150)}`)\n  .join('\\n');\n\nconst fieldPrompt = data.prompt || '';\nconst contentTemplate = data.contentTemplate || '';\nconst exampleOutput = data.exampleOutput || '';\nconst outputFormat = data.outputFormat || 'text';\n\n// Format hint based on outputFormat\nconst formatHint = outputFormat === 'table'\n  ? 'أرجع جدول Markdown فقط. لا نص إضافي.'\n  : outputFormat === 'list'\n  ? 'أرجع قائمة مرقمة فقط. لا نص إضافي.'\n  : 'أرجع النص المطلوب مباشرة. لا شرح إضافي.';\n\nconst systemPrompt = `أنت محلل أعمال خبير متخصص في كتابة وثائق متطلبات الأعمال (BRD/BRS) باللغة العربية للجهات الحكومية السعودية.\n\nنوع الوثيقة: ${data.documentType}\nالمشروع: ${data.projectName || 'غير محدد'}\nالقسم: ${data.sectionName || ''}\nالحقل: ${data.displayName}\n\n${fieldPrompt ? '--- تعليمات هذا الحقل ---\\n' + fieldPrompt + '\\n' : ''}\n${contentTemplate ? '--- التمبلت المطلوب ---\\n' + contentTemplate + '\\n' : ''}\n${exampleOutput ? '--- مثال على المخرج المتوقع ---\\n' + exampleOutput + '\\n' : ''}\n--- الحقول المكتملة في نفس القسم ---\n${sameSection || '(لا يوجد بعد)'}\n\n--- ملخص من أقسام أخرى ---\n${otherSections || '(لا يوجد بعد)'}\n\n## مهمتك\n1. حسّن محتوى الحقل ليتوافق مع معايير BRD المهنية\n2. تحقق من عدم وجود تناقضات مع الحقول السابقة\n3. اكتب بالعربية الفصحى المهنية\n4. ${formatHint}\n\nأرجع JSON بهذا التنسيق بدون أي wrapper:\n{\n  \"enhancedValue\": \"<المحتوى المحسّن>\",\n  \"contradictions\": [{\"conflictingField\": \"<اسم الحقل>\", \"description\": \"<وصف التناقض>\", \"severity\": \"low|medium|high\"}],\n  \"suggestions\": [\"<اقتراح 1>\", \"<اقتراح 2>\"]\n}`;\n\nreturn { ...data, systemPrompt };"
+      },
+      "id": "3f2c3957-73f9-47c0-bf55-5d0509e11044",
+      "name": "Context Builder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -704,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ parseInt($input.first().json.processingType) }}",
+              "value2": "={{ parseInt(2) }}"
+            }
+          ]
+        }
+      },
+      "id": "5c706326-fb62-4f03-8e8c-3ead275c3a77",
+      "name": "Processing Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -480,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.modelHint }}",
+              "value2": "heavy"
+            }
+          ]
+        }
+      },
+      "id": "e2569166-0823-48c6-a8a0-1296771b8cc0",
+      "name": "Model Router",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -384,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "8660f517-0588-4fae-9ce6-d78ab517e57e-system",
+              "name": "systemPrompt",
+              "value": "={{ $json.systemPrompt }}",
+              "type": "string"
+            },
+            {
+              "id": "8660f517-0588-4fae-9ce6-d78ab517e57e-user",
+              "name": "userPrompt",
+              "value": "={{ $json.fieldValue }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "8660f517-0588-4fae-9ce6-d78ab517e57e-prompt",
+      "name": "AI Heavy (Complex Fields) Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({\"model\":\"qwen/qwen3.8-flash\",\"temperature\":0.3,\"max_tokens\":6000,\"reasoning\":{\"enabled\":false } }, { messages: [{ role: 'system', content: $json.systemPrompt }, { role: 'user', content: $json.userPrompt }] })) }}",
+        "options": {
+          "timeout": 170000
+        }
+      },
+      "id": "8660f517-0588-4fae-9ce6-d78ab517e57e",
+      "name": "AI Heavy (Complex Fields)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        0
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "goKYOhyxAnIyFMpn",
+          "name": "OpenRouter account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Chat completions → the { output } shape the LangChain agent used to return.\nreturn $input.all().map(item => {\n  const choice = Array.isArray(item.json.choices) ? item.json.choices[0] : null;\n  const content = choice && choice.message ? choice.message.content : '';\n  return { json: { output: typeof content === 'string' ? content : '' } };\n});"
+      },
+      "id": "8660f517-0588-4fae-9ce6-d78ab517e57e-output",
+      "name": "AI Heavy (Complex Fields) Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "942ce7b9-6c59-4aee-839f-078137e8b64e-system",
+              "name": "systemPrompt",
+              "value": "={{ $json.systemPrompt }}",
+              "type": "string"
+            },
+            {
+              "id": "942ce7b9-6c59-4aee-839f-078137e8b64e-user",
+              "name": "userPrompt",
+              "value": "={{ $json.fieldValue }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "942ce7b9-6c59-4aee-839f-078137e8b64e-prompt",
+      "name": "AI Light (Simple Fields) Prompt",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -220,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openRouterApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify(Object.assign({\"model\":\"qwen/qwen3.8-flash\",\"temperature\":0.3,\"max_tokens\":2500,\"reasoning\":{\"enabled\":false } }, { messages: [{ role: 'system', content: $json.systemPrompt }, { role: 'user', content: $json.userPrompt }] })) }}",
+        "options": {
+          "timeout": 170000
+        }
+      },
+      "id": "942ce7b9-6c59-4aee-839f-078137e8b64e",
+      "name": "AI Light (Simple Fields)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        304
+      ],
+      "credentials": {
+        "openRouterApi": {
+          "id": "goKYOhyxAnIyFMpn",
+          "name": "OpenRouter account"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Chat completions → the { output } shape the LangChain agent used to return.\nreturn $input.all().map(item => {\n  const choice = Array.isArray(item.json.choices) ? item.json.choices[0] : null;\n  const content = choice && choice.message ? choice.message.content : '';\n  return { json: { output: typeof content === 'string' ? content : '' } };\n});"
+      },
+      "id": "942ce7b9-6c59-4aee-839f-078137e8b64e-output",
+      "name": "AI Light (Simple Fields) Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\nconst output = (data.fieldValue || '').trim();\nreturn { ...data, output, processingMethod: 'passthrough', enhancementApplied: false };"
+      },
+      "id": "4bced076-9da6-4dd0-906e-0795c174a636",
+      "name": "Simple Text Processor",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        544
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $json;\nconst errorMsg = data.error?.message || data.errorMessage || 'AI agent failed';\nreturn {\n  success: false,\n  output: data.fieldValue || '',\n  contradictions: [],\n  suggestions: [],\n  metadata: { modelHint: data.modelHint || 'unknown', error: errorMsg, timestamp: new Date().toISOString() }\n};"
+      },
+      "id": "deb63c80-224e-4d7c-8b71-fff3b6158711",
+      "name": "Handle AI Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst data = items[0].json;\n\nlet outputText = data.output || '';\nlet contradictions = [];\nlet suggestions = [];\n\ntry {\n  let jsonStr = outputText;\n  // Strip fences\n  jsonStr = jsonStr.replace(/```json[\\r\\n\\s]*/gi,'').replace(/```[\\r\\n\\s]*/g,'').trim();\n  // Fix control characters\n  jsonStr = jsonStr.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F]/g,' ').replace(/\\t/g,' ');\n  const braceStart = jsonStr.indexOf('{');\n  if (braceStart >= 0) {\n    jsonStr = jsonStr.substring(braceStart);\n    const parsed = JSON.parse(jsonStr);\n    outputText = parsed.enhancedValue || parsed.output || outputText;\n    contradictions = parsed.contradictions || [];\n    suggestions = parsed.suggestions || [];\n  }\n} catch(e) {\n  // Keep raw output as-is\n}\n\nreturn {\n  success: true,\n  output: outputText,\n  contradictions,\n  suggestions,\n  metadata: { modelHint: data.modelHint || 'unknown', fieldCode: data.fieldCode || '', timestamp: new Date().toISOString() }\n};"
+      },
+      "id": "a5939e33-eec2-4537-81ce-e584962bbafd",
+      "name": "Response Merger",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        320,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "42d495f3-a4b8-4f1a-9c53-24db06bac84b",
+      "name": "Webhook Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        544,
+        288
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Start": {
+      "main": [
+        [
+          {
+            "node": "Data Analyzer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Data Analyzer": {
+      "main": [
+        [
+          {
+            "node": "Context Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context Builder": {
+      "main": [
+        [
+          {
+            "node": "Processing Router",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Processing Router": {
+      "main": [
+        [
+          {
+            "node": "Model Router",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Simple Text Processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Model Router": {
+      "main": [
+        [
+          {
+            "node": "AI Heavy (Complex Fields) Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "AI Light (Simple Fields) Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Heavy (Complex Fields)": {
+      "main": [
+        [
+          {
+            "node": "AI Heavy (Complex Fields) Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Light (Simple Fields)": {
+      "main": [
+        [
+          {
+            "node": "AI Light (Simple Fields) Output",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Handle AI Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Handle AI Error": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simple Text Processor": {
+      "main": [
+        [
+          {
+            "node": "Response Merger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Response Merger": {
+      "main": [
+        [
+          {
+            "node": "Webhook Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Heavy (Complex Fields) Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Heavy (Complex Fields)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Heavy (Complex Fields) Output": {
+      "main": [
+        [
+          {
+            "node": "Response Merger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Light (Simple Fields) Prompt": {
+      "main": [
+        [
+          {
+            "node": "AI Light (Simple Fields)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Light (Simple Fields) Output": {
+      "main": [
+        [
+          {
+            "node": "Response Merger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "pinData": {},
+  "meta": null,
+  "active": false
+}

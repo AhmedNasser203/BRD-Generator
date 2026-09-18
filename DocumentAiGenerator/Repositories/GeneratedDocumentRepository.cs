@@ -439,6 +439,7 @@ namespace DocumentAiGenerator.Repositories
                         gf.AiSuggestions,
                         gf.ProcessedAt,
                         gf.SectionId,
+                        gf.ValueSource,
                         f.DisplayName,
                         f.Prompt,
                         f.ContentTemplate,
@@ -480,6 +481,42 @@ namespace DocumentAiGenerator.Repositories
         /// Load GeneratedFields for a section with full metadata (Prompt, DataProcessingTypeId).
         /// Used by Phase 2 of Describe & Generate to feed BackgroundAiProcessor.
         /// </summary>
+        /// <summary>
+        /// One GeneratedFields row by session + template field id. The enhance endpoint receives only the
+        /// field id, while every write path (status, AI result) is keyed by GeneratedFields.Id.
+        /// </summary>
+        public async Task<GeneratedDocumentFieldDto?> GetGeneratedFieldAsync(string sessionId, int fieldId)
+        {
+            try
+            {
+                using var connection = new SqlConnection(_connectionString);
+                const string sql = @"
+                    SELECT TOP 1 gf.Id as GeneratedFieldId, gf.FieldId, gd.SessionId,
+                           gf.FieldValue, f.DisplayName, f.Prompt, f.ContentTemplate,
+                           f.DataProcessingTypeId, gf.GeneratedDocumentsId,
+                           gd.TemplateId, gf.AiProcessingStatus, gf.SectionId,
+                           s.DisplayName as SectionName, s.Code as SectionCode,
+                           f.FieldType, f.FieldOptions
+                    FROM GeneratedFields gf
+                    INNER JOIN Fields f ON gf.FieldId = f.Id
+                    INNER JOIN GeneratedDocuments gd ON gf.GeneratedDocumentsId = gd.Id
+                    INNER JOIN Sections s ON f.SectionId = s.Id
+                    WHERE gd.SessionId = @SessionId AND gf.FieldId = @FieldId
+                    ORDER BY gf.Id DESC";
+
+                var dto = await connection.QueryFirstOrDefaultAsync<GeneratedDocumentFieldDto>(
+                    sql, new { SessionId = sessionId, FieldId = fieldId });
+
+                if (dto != null) PopulateColumnsFromFieldOptions(dto);
+                return dto;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error loading generated field {FieldId} for session {SessionId}", fieldId, sessionId);
+                return null;
+            }
+        }
+
         public async Task<List<GeneratedDocumentFieldDto>> GetSectionFieldsWithMetadataAsync(string sessionId, int sectionId)
         {
             try
@@ -520,7 +557,10 @@ namespace DocumentAiGenerator.Repositories
         /// <summary>
         /// Returns the mapping of fieldId → generatedFieldId.
         /// </summary>
-        public async Task<Dictionary<int, int>> SaveSectionFieldsAsync(string sessionId, int sectionId, Guid documentId, Dictionary<int, string> fieldValues)
+        /// <param name="keepSourceFieldIds">006: fields whose content is unchanged in meaning; they keep their current ValueSource.</param>
+        public async Task<Dictionary<int, int>> SaveSectionFieldsAsync(
+            string sessionId, int sectionId, Guid documentId, Dictionary<int, string> fieldValues,
+            IReadOnlySet<int>? keepSourceFieldIds = null)
         {
             var result = new Dictionary<int, int>();
             try
@@ -544,8 +584,13 @@ namespace DocumentAiGenerator.Repositories
                     var upsertSql = @"
                         IF EXISTS (SELECT 1 FROM GeneratedFields WHERE GeneratedDocumentsId = @DocumentId AND FieldId = @FieldId)
                         BEGIN
+                            -- 006: a changed value becomes BA-owned; an unchanged one keeps its source (e.g. agent-drafted)
                             UPDATE GeneratedFields
-                            SET FieldValue = @FieldValue,
+                            SET ValueSource = CASE
+                                    WHEN @KeepSource = 1 OR ISNULL(FieldValue, N'') = ISNULL(@FieldValue, N'') THEN ValueSource
+                                    ELSE N'ba_edited'
+                                END,
+                                FieldValue = @FieldValue,
                                 AiEnhancedValue = NULL,
                                 AiProcessingStatus = 0,
                                 ProcessedAt = NULL,
@@ -555,9 +600,10 @@ namespace DocumentAiGenerator.Repositories
                         END
                         ELSE
                         BEGIN
-                            INSERT INTO GeneratedFields (FieldId, FieldValue, AiProcessingStatus, SectionId, GeneratedDocumentsId, GeneratedSectionId, GeneratedAt)
+                            INSERT INTO GeneratedFields (FieldId, FieldValue, AiProcessingStatus, SectionId, GeneratedDocumentsId, GeneratedSectionId, GeneratedAt, ValueSource)
                             OUTPUT INSERTED.Id
-                            VALUES (@FieldId, @FieldValue, 0, @SectionId, @DocumentId, @GeneratedSectionId, GETUTCDATE());
+                            VALUES (@FieldId, @FieldValue, 0, @SectionId, @DocumentId, @GeneratedSectionId, GETUTCDATE(),
+                                    CASE WHEN ISNULL(@FieldValue, N'') = N'' THEN NULL ELSE N'ba_edited' END);
                         END";
 
                     var generatedFieldId = await connection.QuerySingleAsync<int>(upsertSql, new
@@ -566,7 +612,8 @@ namespace DocumentAiGenerator.Repositories
                         FieldValue = value,
                         SectionId = sectionId,
                         DocumentId = documentId,
-                        GeneratedSectionId = generatedSectionId.Value
+                        GeneratedSectionId = generatedSectionId.Value,
+                        KeepSource = keepSourceFieldIds?.Contains(fieldId) == true ? 1 : 0
                     });
 
                     result[fieldId] = generatedFieldId;
@@ -582,6 +629,74 @@ namespace DocumentAiGenerator.Repositories
         }
 
         /// <summary>
+        /// 006: writes values drafted by the conversation builder. Only fields that are empty or were drafted by the agent
+        /// are written; BA-owned content is left untouched and its field ids are returned so the drafts can be offered
+        /// as proposals instead.
+        /// </summary>
+        /// <param name="emptyFieldIds">Fields whose current value carries no content; they are written even when BA-owned.</param>
+        public async Task<List<int>> SaveAgentSectionFieldsAsync(
+            string sessionId, int sectionId, Guid documentId, Dictionary<int, string> fieldValues,
+            IReadOnlySet<int>? emptyFieldIds = null)
+        {
+            var skipped = new List<int>();
+            try
+            {
+                using var connection = new SqlConnection(_connectionString);
+                await connection.OpenAsync();
+
+                var generatedSectionId = await connection.QueryFirstOrDefaultAsync<int?>(
+                    "SELECT Id FROM GeneratedSections WHERE GeneratedDocumentsId = @DocumentId AND SectionId = @SectionId",
+                    new { DocumentId = documentId, SectionId = sectionId });
+
+                if (generatedSectionId == null)
+                    throw new InvalidOperationException(
+                        $"GeneratedSections row not found for DocumentId={documentId}, SectionId={sectionId}");
+
+                const string upsertSql = @"
+                    IF EXISTS (SELECT 1 FROM GeneratedFields WHERE GeneratedDocumentsId = @DocumentId AND FieldId = @FieldId)
+                    BEGIN
+                        UPDATE GeneratedFields
+                        SET FieldValue = @FieldValue,
+                            ValueSource = N'agent',
+                            AiEnhancedValue = NULL,
+                            AiProcessingStatus = 0,
+                            ProcessedAt = NULL,
+                            SectionId = @SectionId
+                        WHERE GeneratedDocumentsId = @DocumentId AND FieldId = @FieldId
+                          AND (ValueSource = N'agent' OR ISNULL(FieldValue, N'') = N'' OR @TreatAsEmpty = 1);
+                        SELECT @@ROWCOUNT;
+                    END
+                    ELSE
+                    BEGIN
+                        INSERT INTO GeneratedFields (FieldId, FieldValue, AiProcessingStatus, SectionId, GeneratedDocumentsId, GeneratedSectionId, GeneratedAt, ValueSource)
+                        VALUES (@FieldId, @FieldValue, 0, @SectionId, @DocumentId, @GeneratedSectionId, GETUTCDATE(), N'agent');
+                        SELECT 1;
+                    END";
+
+                foreach (var (fieldId, value) in fieldValues)
+                {
+                    var written = await connection.QuerySingleAsync<int>(upsertSql, new
+                    {
+                        FieldId = fieldId,
+                        FieldValue = value,
+                        SectionId = sectionId,
+                        DocumentId = documentId,
+                        GeneratedSectionId = generatedSectionId.Value,
+                        TreatAsEmpty = emptyFieldIds?.Contains(fieldId) == true ? 1 : 0
+                    });
+                    if (written == 0) skipped.Add(fieldId);
+                }
+
+                return skipped;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error saving agent-drafted fields for section {SectionId}, session {SessionId}", sectionId, sessionId);
+                throw;
+            }
+        }
+
+        /// <summary>
         /// Update a single field's value and reset its AI processing status to pending.
         /// </summary>
         public async Task<bool> UpdateFieldValueAsync(int generatedFieldId, string newValue)
@@ -591,7 +706,11 @@ namespace DocumentAiGenerator.Repositories
                 using var connection = new SqlConnection(_connectionString);
                 var sql = @"
                     UPDATE GeneratedFields
-                    SET FieldValue = @FieldValue,
+                    SET ValueSource = CASE
+                            WHEN ISNULL(FieldValue, N'') = ISNULL(@FieldValue, N'') THEN ValueSource
+                            ELSE N'ba_edited'
+                        END,
+                        FieldValue = @FieldValue,
                         AiEnhancedValue = NULL,
                         AiProcessingStatus = 0,
                         ProcessedAt = NULL
@@ -709,8 +828,16 @@ namespace DocumentAiGenerator.Repositories
                     var root = doc.RootElement;
                     if (root.ValueKind == JsonValueKind.Array && root.GetArrayLength() > 0)
                     {
-                        value = root[0].GetRawText();
-                        continue;
+                        // Only envelope arrays such as [{"output": ...}] are unwrapped. A real list or table (strings, or
+                        // row objects) must stay intact: unwrapping it kept only the first row in exports and saved values.
+                        var first = root[0];
+                        if (first.ValueKind == JsonValueKind.Object &&
+                            (first.TryGetProperty("enhancedValue", out _) || first.TryGetProperty("output", out _) || first.TryGetProperty("data", out _)))
+                        {
+                            value = first.GetRawText();
+                            continue;
+                        }
+                        return value;
                     }
                     if (root.ValueKind != JsonValueKind.Object) return value;
 

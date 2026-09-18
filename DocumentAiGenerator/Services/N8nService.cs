@@ -725,6 +725,12 @@ public class N8nService
             var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
+            // The review workflow answers 200 with { success: false } when the model fails; that is no review, not a
+            // document scoring zero on every criterion.
+            if (root.ValueKind != JsonValueKind.Object
+                || (root.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False))
+                return null;
+
             decimal GetScore(string name) =>
                 root.TryGetProperty(name, out var p) ? p.GetDecimal() : 0m;
 
@@ -1300,6 +1306,145 @@ public class N8nService
             return new UcAgentResponse { Success = false, Error = ex.Message };
         }
     }
+
+    // ── Conversational BRS builder (006) ─────────────────────────────────────
+
+    private static readonly JsonSerializerOptions AgentJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString
+    };
+
+    /// <summary>One chat turn (kickoff, gathering or section chat). Short timeout; one retry only when n8n is unreachable.</summary>
+    public Task<AgentCallOutcome<N8nConversationResult>> CallConversationAgentAsync(
+        N8nConversationRequest request, string endpointPath, TimeSpan timeout, CancellationToken ct = default) =>
+        PostAgentAsync<N8nConversationResult>(endpointPath, request, timeout, "BRS Conversation", ct);
+
+    /// <summary>Drafts every field of one section from the gathered facts. Called from a background build.</summary>
+    public Task<AgentCallOutcome<N8nSectionBuildResult>> CallSectionBuilderAsync(
+        N8nSectionBuildRequest request, string endpointPath, TimeSpan timeout, CancellationToken ct = default) =>
+        PostAgentAsync<N8nSectionBuildResult>(endpointPath, request, timeout, "BRS Section Builder", ct);
+
+    private async Task<AgentCallOutcome<T>> PostAgentAsync<T>(
+        string endpointPath, object payload, TimeSpan timeout, string agentName, CancellationToken ct) where T : class
+    {
+        var body = JsonSerializer.Serialize(payload, AgentJsonOptions);
+        // An absolute endpoint pins a specific n8n instance; a relative one follows UseOpenRouterAgents.
+        var url = Uri.TryCreate(endpointPath, UriKind.Absolute, out var absolute)
+                  && absolute.Scheme.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+            ? absolute.ToString()
+            : $"{_settings.ActiveBaseUrl.TrimEnd('/')}/{endpointPath.TrimStart('/')}";
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        int Elapsed() => (int)stopwatch.ElapsedMilliseconds;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(timeout);
+            try
+            {
+                using var content = new StringContent(body, Encoding.UTF8, "application/json");
+                using var response = await _httpClient.PostAsync(url, content, cts.Token);
+                var raw = await response.Content.ReadAsStringAsync(cts.Token);
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogError("{AgentName} failed at {Url}: {StatusCode} {Body}", agentName, url, (int)response.StatusCode, ClipAgentText(raw, 600));
+                    return AgentCallOutcome<T>.Fail(AgentErrorKind.Unavailable, $"HTTP {(int)response.StatusCode}: {ClipAgentText(raw, 600)}", Elapsed(), raw);
+                }
+
+                var (data, agentError) = ReadAgentEnvelope<T>(raw);
+                if (agentError is not null)
+                {
+                    _logger.LogError("{AgentName} reported an error: {Error}", agentName, agentError);
+                    return AgentCallOutcome<T>.Fail(AgentErrorKind.AgentError, agentError, Elapsed(), raw);
+                }
+                if (data is null)
+                {
+                    _logger.LogError("{AgentName} returned an unusable response: {Raw}", agentName, ClipAgentText(raw, 600));
+                    return AgentCallOutcome<T>.Fail(AgentErrorKind.InvalidResponse, "Unusable agent response", Elapsed(), raw);
+                }
+
+                _logger.LogInformation("{AgentName} responded in {Elapsed} ms", agentName, Elapsed());
+                return AgentCallOutcome<T>.Ok(data, Elapsed(), raw);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                _logger.LogWarning("{AgentName} timed out after {Timeout}s at {Url}", agentName, timeout.TotalSeconds, url);
+                return AgentCallOutcome<T>.Fail(AgentErrorKind.Timeout, $"Timed out after {timeout.TotalSeconds:0}s", Elapsed());
+            }
+            catch (HttpRequestException ex) when (attempt == 1)
+            {
+                _logger.LogWarning(ex, "{AgentName} unreachable at {Url}; retrying once", agentName, url);
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+            catch (HttpRequestException ex)
+            {
+                _logger.LogError(ex, "{AgentName} unreachable at {Url}", agentName, url);
+                return AgentCallOutcome<T>.Fail(AgentErrorKind.Unavailable, ex.Message, Elapsed());
+            }
+        }
+    }
+
+    /// <summary>
+    /// Accepts the shapes n8n workflows return: {success, data, error}, a bare object, an array wrapper,
+    /// or {output: "&lt;json text&gt;"} from an agent node wired straight to the response.
+    /// </summary>
+    private static (T? Data, string? Error) ReadAgentEnvelope<T>(string raw, int depth = 0) where T : class
+    {
+        if (string.IsNullOrWhiteSpace(raw) || depth > 2) return (null, null);
+        try
+        {
+            using var document = JsonDocument.Parse(SanitizeJsonControlChars(StripAgentCodeFence(raw)));
+            var element = document.RootElement;
+            for (var level = 0; level < 4; level++)
+            {
+                if (element.ValueKind == JsonValueKind.Array && element.GetArrayLength() > 0)
+                {
+                    element = element[0];
+                    continue;
+                }
+                if (element.ValueKind != JsonValueKind.Object) return (null, null);
+
+                if (element.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False)
+                    return (null, element.TryGetProperty("error", out var error) ? error.ToString() : "Agent reported failure");
+                if (element.TryGetProperty("data", out var data) && data.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                {
+                    element = data;
+                    continue;
+                }
+                if (element.TryGetProperty("output", out var output))
+                {
+                    if (output.ValueKind is JsonValueKind.Object or JsonValueKind.Array)
+                    {
+                        element = output;
+                        continue;
+                    }
+                    if (output.ValueKind == JsonValueKind.String)
+                        return ReadAgentEnvelope<T>(output.GetString() ?? string.Empty, depth + 1);
+                }
+                break;
+            }
+            return element.ValueKind == JsonValueKind.Object ? (element.Deserialize<T>(AgentJsonOptions), null) : (null, null);
+        }
+        catch (JsonException)
+        {
+            return (null, null);
+        }
+    }
+
+    private static string StripAgentCodeFence(string text)
+    {
+        var trimmed = text.Trim();
+        if (!trimmed.StartsWith("```", StringComparison.Ordinal)) return trimmed;
+        trimmed = trimmed.TrimStart('`');
+        if (trimmed.StartsWith("json", StringComparison.OrdinalIgnoreCase)) trimmed = trimmed[4..];
+        var end = trimmed.LastIndexOf("```", StringComparison.Ordinal);
+        return (end >= 0 ? trimmed[..end] : trimmed).Trim();
+    }
+
+    private static string ClipAgentText(string? value, int limit) =>
+        string.IsNullOrEmpty(value) ? string.Empty : value.Length <= limit ? value : value[..limit];
 
     // ─────────────────────────────────────────────────────────────────────────
 

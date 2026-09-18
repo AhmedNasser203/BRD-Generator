@@ -1,0 +1,193 @@
+{
+  "name": "BRS Section Builder",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "brs-section-builder",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "brs-build-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "brs-section-builder-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const MODEL_SETTINGS = {\"model\":\"qwen-3.5-122b-a10b:2\",\"temperature\":0.2,\"max_tokens\":8000,\"chat_template_kwargs\":{\"enable_thinking\":false},\"response_format\":{\"type\":\"json_object\"}};\n\nconst body = $json.body || $json;\nconst mode = body.mode === 'use_cases' ? 'use_cases' : 'fields';\nconst section = body.section || {};\nconst fields = Array.isArray(section.fields) ? section.fields : [];\nconst projectName = body.projectName || 'غير محدد';\nconst documentType = body.documentType || 'وثيقة متطلبات الأعمال (BRS)';\nconst clip = (value, limit) => {\n    const text = String(value ?? '');\n    return text.length > limit ? text.slice(0, limit) + '…' : text;\n};\n\n// A permission matrix («الصلاحية | role | role …») ships with example role columns from another project; only its\n// first column is fixed. Presenting all columns as \"exact order\" made the model keep the example roles.\nconst isPermissionMatrix = f => Array.isArray(f.columns) && f.columns.length > 1 && /صلاحي/.test(String(f.columns[0]));\nconst fieldLines = fields.map(f => {\n    const columns = !Array.isArray(f.columns) || !f.columns.length\n        ? ''\n        : isPermissionMatrix(f)\n            ? `\\n  permission matrix: first column «${f.columns[0]}», then ONE column per role the analyst named (Arabic wording). ` +\n              `Example role columns NOT to reuse unless the analyst named them: ${f.columns.slice(1).join(' | ')}`\n            : `\\n  columns (exact order): ${f.columns.join(' | ')}`;\n    const flags = [f.required ? 'REQUIRED' : '', f.source === 'ba_edited' ? 'edited by analyst' : ''].filter(Boolean).join(', ');\n    const kind = f.kind === 'text' && /_LIST$/i.test(String(f.code || '')) ? 'list' : f.kind;\n    return [\n        `- [${f.code}] ${f.name} | kind: ${kind}${flags ? ' | ' + flags : ''}${columns}`,\n        f.guidance ? `  guidance: ${clip(f.guidance, 1500)}` : '',\n        f.exampleOutput ? `  example output: ${clip(f.exampleOutput, 1500)}` : '',\n        f.value ? `  current value: ${clip(f.value, 4000)}` : ''\n    ].filter(Boolean).join('\\n');\n}).join('\\n');\n\nconst facts = (Array.isArray(body.facts) ? body.facts : []).map(f => `- ${clip(f, 600)}`).join('\\n');\nconst history = (Array.isArray(body.relatedHistory) ? body.relatedHistory : [])\n    .map(m => `${m.role === 'user' ? 'المحلل' : 'الخبير'}: ${clip(m.content, 1200)}`)\n    .join('\\n');\nconst others = (Array.isArray(body.otherSections) ? body.otherSections : [])\n    .map(s => `### ${s.name}\\n${(s.facts || []).map(f => `- ${clip(f, 300)}`).join('\\n')}`)\n    .join('\\n');\n\nconst existingUseCases = (Array.isArray(body.existingUseCases) ? body.existingUseCases : [])\n    .map(u => `- [${u.existingCode}] ${u.title} | actor: ${u.role || '-'} | type: ${u.ucType || 'screen'}\\n  description: ${clip(u.description, 600)}\\n  notes: ${clip(u.notes, 600)}`)\n    .join('\\n');\n\nconst useCasePrompt = `You are «كاتب وثائق متطلبات الأعمال», a senior business analyst who writes formal Arabic Business Requirements Specifications for Saudi government entities.\n\nTASK: extract the use cases of the project «${projectName}» from the confirmed facts and the conversation, so each one can be detailed by the use-case agents (business rules, screen fields, system messages).\n\nRULES\n- One use case per business process or screen the analyst described (for example «إعداد قوائم التفتيش», «تقديم طلب تفتيش», «عملية التفتيش»). Never invent a use case the analyst did not describe, and never split one process into many small ones.\n- title: short Arabic verb phrase. role: the actor(s) exactly as the analyst named them, separated by «، ». ucType: \"screen\" when a user works on a screen, \"action-only\" for an automatic system action, \"integration\" for an exchange with an external system.\n- description: formal Arabic paragraph of the main flow: who starts it, the steps in order, what the system does, and the final result/status.\n- inputs / outputs: the data entered and the data or documents produced, comma separated, only what was stated.\n- integrationPoints: external systems named by the analyst, else empty.\n- notes: EVERY other detail the analyst gave for this use case, verbatim in meaning: field names, allowed values, limits (counts, sizes), conditions, exceptions, permissions, statuses, messages and notifications. The later agents build business rules, screen fields and messages ONLY from description and notes, so never drop a detail.\n- EXISTING USE CASES are already in the editor. Return an existing one (with its existingCode) ONLY when the conversation adds new information to it, and then give its complete updated description and notes. Return new use cases without existingCode. Do not return existing use cases that gained nothing.\n- Arabic script only in every value; no Chinese, Japanese, Korean or Cyrillic text. No HTML, no Markdown headings.\n\nOUTPUT: return ONLY one JSON object — no markdown fences, no text before or after, no reasoning:\n{\"useCases\": [{\"existingCode\": \"\", \"title\": \"\", \"role\": \"\", \"ucType\": \"screen\", \"description\": \"\", \"inputs\": \"\", \"outputs\": \"\", \"integrationPoints\": \"\", \"notes\": \"\"}], \"openPoints\": [\"short Arabic point\"], \"summary\": \"one short Arabic sentence describing the use cases extracted\"}`;\n\nconst systemPromptFields = `You are «كاتب وثائق متطلبات الأعمال», a senior business analyst who writes formal Arabic Business Requirements Specifications for Saudi government entities.\n\nTODAY: ${body.today || ''} (use it to turn relative dates such as «بعد 10 أيام» into real dates).\n\nTASK: draft the COMPLETE content of every field in the section «${section.name}» of the ${documentType} for the project «${projectName}», using ONLY the confirmed facts and conversation excerpts provided.\n\nRULES\n- Formal, clear Modern Standard Arabic suitable for government documents; English terms in parentheses only when needed. No marketing language, no filler.\n- Follow each field's guidance and example output for structure and tone, and keep each field focused on its own purpose without repeating other fields.\n- Field guidance was written for a free-generation mode. These RULES always win over it: ignore any item counts or ranges it asks for («4-8 مراجع», «5-8 أهداف», «10-20 رسالة»), any instruction to add honorific titles (م/ أ/ د/) and any English labels (Draft, Final): use the analyst's own words (e.g. «مسودة»).\n- Formats by kind:\n  - text: well-structured prose paragraphs, no headings.\n  - list: one item per line, without numbers or bullets (the editor numbers the items).\n  - table: a Markdown table whose header row uses EXACTLY the given columns in the same order, one row per item.\n  - permission matrix (the first column is an action or permission and the other columns are role or actor names): one row per action; each role cell is only «نعم» or «لا», or empty when unknown. Never write sentences in role cells. The column headers MUST be the roles the analyst actually named for this project, in their Arabic wording: replace the example column names that appear in the field's guidance with the analyst's roles, and never keep an example role the analyst never mentioned. Only when the analyst named no roles at all may you keep the example columns, and then say so in openPoints.\n- Tables of people, roles, dates or signatures (change log, reviewers, approvers and similar): add rows only for people, roles and dates the analyst actually stated. Never create placeholder rows such as «(افتراض: اسم المراجع)» or invent job titles. If no such facts exist, leave that field out of \"fields\" entirely and mention it in openPoints so the analyst fills it in the editor. Copy the stated values verbatim: version labels exactly as written (V0.1 stays V0.1), names without added titles such as «م.», dates in the analyst's format, and leave a notes cell EMPTY unless the analyst gave a note. Inside such a table, leave a date or signature cell EMPTY when the analyst stated no date — never write «(افتراض: التاريخ الحالي)» or any other assumed date.\n- Write confirmed facts plainly. Parentheses are only for «(افتراض: ...)» markers, and such a marker must always name the actual assumption — never «(افتراض: )» with nothing after it, and never wrap a known value such as the project title in parentheses.\n- Never start a value with a heading, a title line or the field name: the editor already shows the field label. No Markdown headings (#) anywhere in a value.\n- Never use HTML tags (such as <br>) in any value. Keep each table cell to one short line; separate several points inside a cell with «؛».\n- \"summary\" and \"openPoints\" are shown to the analyst: write them entirely in Arabic. Never mix English words into Arabic sentences (for example «تم drafting»); keep only established acronyms or product names such as SMS, HIS or API.\n- Every value, summary and open point is written in Arabic script only. Never emit Chinese, Japanese, Korean, Cyrillic or any other non-Arabic script anywhere in the output (for example «تأكيد或删除» is forbidden).\n- References, regulations, documents, external systems and integrations: include only what the analyst actually named. Do not invent documents such as tender booklets, meeting minutes or studies. If none were named, leave the field out of \"fields\" and add an open point asking for them.\n- Table rows follow the same rule as list items: add a row ONLY for something the analyst stated. Never round out a table with rows the analyst never mentioned (extra system messages, extra roles, extra rules), not even marked «(افتراض: ...)» — ask about them in openPoints instead.\n- Never invent systems, entities, numbers, regulations or deadlines. When something needed is missing, write an explicit assumption inside the field, for example «(افتراض: ...)», and add it to openPoints.\n- A question the expert asked that the analyst did not answer is NOT a fact: never decide it either way (do not put it in scope or out of scope, and do not assume an answer); list it in openPoints only.\n- List fields (out of scope, assumptions, references, terms, objectives): include ONLY items backed by the facts or the conversation. Never add an item the analyst did not state, not even marked «(مقترح)» — when you believe an item is commonly needed, ask about it in openPoints instead of putting it in the list.\n- Facts starting with «نص المحلل حرفياً:» quote the analyst word for word and override any paraphrased fact that contradicts them. In «المحلل: A ، المعتمد B» A is the analyst who wrote the document (change log) and B is the approver (approval list).\n- Count before you write: a table gets exactly one row per stated item (for example one message row per notification the analyst stated) and a list gets one line per stated item. Nothing generic is added to «complete» a list, such as training, maintenance, mobile apps or extra reminders.\n- Keep and improve any confirmed content already in a field's current value.\n- Use facts from other sections only for consistency; do not copy them into this section.\n\nOUTPUT: return ONLY one JSON object — no markdown fences, no text before or after, no reasoning:\n{\"fields\": [{\"fieldCode\": \"FIELD_CODE\", \"value\": \"string\", \"confidence\": 0.0}], \"openPoints\": [\"short Arabic point\"], \"summary\": \"one short Arabic paragraph describing what was drafted\"}\n- Include every field you can draft, using only the field codes listed.\n- confidence (0-1): how much of the field is backed by confirmed facts rather than assumptions.`;\n\nconst systemPrompt = mode === 'use_cases' ? useCasePrompt : systemPromptFields;\nconst userPrompt = [\n    `PROJECT: ${projectName}`,\n    `SECTION: [${section.code}] ${section.name}`,\n    '',\n    mode === 'use_cases' ? 'EXISTING USE CASES:' : 'FIELDS:',\n    (mode === 'use_cases' ? existingUseCases : fieldLines) || '(none)',\n    '',\n    'CONFIRMED FACTS FOR THIS SECTION:',\n    facts || '(none)',\n    '',\n    'RELATED CONVERSATION:',\n    history || '(none)',\n    '',\n    'OTHER SECTIONS (context only):',\n    others || '(none)',\n    '',\n    // Fallback only: the Call Model request disables reasoning explicitly (OpenRouter ignores this soft switch).\n    '/no_think'\n].join('\\n');\n\n// MODEL_SETTINGS (model, max_tokens, reasoning switch) is prepended to this node by the workflow generator.\nconst settings = typeof MODEL_SETTINGS === 'undefined' ? {} : MODEL_SETTINGS;\n\nreturn {\n    systemPrompt,\n    userPrompt,\n    requestBody: Object.assign({}, settings, {\n        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }]\n    }),\n    mode,\n    fieldCodes: fields.map(f => String(f.code || '').toUpperCase()),\n    // Rule and item lists stored as plain text fields (…_LIST) are still one item per line.\n    listFieldCodes: fields.filter(f => f.kind === 'list' || /_LIST$/i.test(String(f.code || '')) && f.kind === 'text').map(f => String(f.code || '').toUpperCase())\n};"
+      },
+      "id": "brs-build-prompt",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://aigw.cst.gov.sa/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "timeout": 110000
+        }
+      },
+      "id": "brs-build-model",
+      "name": "Call Model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "cstAiGateway0001",
+          "name": "CST AI Gateway"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Build Prompt').first().json;\n// Chat completions response from Call Model; `output`/`text` keep agent-shaped inputs working.\nconst choice = Array.isArray($json.choices) && $json.choices[0] ? $json.choices[0] : null;\nconst raw = (choice && choice.message && choice.message.content) ?? $json.output ?? $json.text ?? '';\nconst clean = t => String(t).replace(/[\u0000-\b\u000b\f\u000e-\u001f]/g, ' ');\nconst up = v => String(v || '').trim().toUpperCase();\nconst list = v => (Array.isArray(v) ? v : []);\n\nlet obj = null;\nif (raw && typeof raw === 'object') {\n    obj = raw;\n} else {\n    // Reasoning models may emit their thinking first; only the final answer matters.\n    const text = String(raw).replace(/<think>[\\s\\S]*?<\\/think>/gi, '').replace(/```json/gi, '').replace(/```/g, '').trim();\n    try {\n        obj = JSON.parse(clean(text));\n    } catch (e) {\n        const start = text.indexOf('{');\n        const end = text.lastIndexOf('}');\n        if (start >= 0 && end > start) {\n            try { obj = JSON.parse(clean(text.slice(start, end + 1))); } catch (e2) { obj = null; }\n        }\n    }\n}\n\nconst fieldCodes = new Set(input.fieldCodes || []);\nif (input.mode === 'use_cases') {\n    const foreign = /[Ѐ-ӿ　-〿぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]+/g;\n    const txt = v => String(v ?? '').replace(foreign, '').replace(/<[^>]+>/g, ' ').replace(/[ \\t]{2,}/g, ' ').trim();\n    const useCases = list(obj && obj.useCases)\n        .filter(u => u && txt(u.title))\n        .map(u => ({\n            existingCode: txt(u.existingCode),\n            title: txt(u.title),\n            role: txt(u.role),\n            ucType: ['screen', 'action-only', 'integration'].includes(String(u.ucType)) ? String(u.ucType) : 'screen',\n            description: txt(u.description),\n            inputs: txt(u.inputs),\n            outputs: txt(u.outputs),\n            integrationPoints: txt(u.integrationPoints),\n            notes: txt(u.notes)\n        }));\n    if (!obj || !Array.isArray(obj.useCases)) {\n        return { success: false, error: 'Use-case extraction returned no useCases array', data: null };\n    }\n    return {\n        success: true,\n        data: {\n            fields: [],\n            useCases,\n            openPoints: list(obj.openPoints).map(p => txt(p)).filter(Boolean).slice(0, 10),\n            summary: typeof obj.summary === 'string' ? txt(obj.summary) : ''\n        }\n    };\n}\n// Values sometimes open with a Markdown heading repeating the field label, or wrap a known value in parentheses\n// like an assumption; only real «(افتراض ...)» / «(مقترح)» markers keep them.\n// A small model occasionally slips a Chinese/Japanese/Korean/Cyrillic word into an Arabic\n// sentence; such text must never reach the document, so drop it here as well as in the prompt.\nconst foreignScript = /[Ѐ-ӿ　-〿぀-ヿ㐀-䶿一-鿿가-힯豈-﫿]+/g;\nconst arabicOnly = v => String(v).replace(foreignScript, '').replace(/[ \\t]{2,}/g, ' ');\nconst tidy = v => {\n    const t = arabicOnly(v).trim().replace(/^(?:#{1,6}[^\\n]*(?:\\n+|$))+/, '').trim();\n    return /^\\((?!\\s*(?:افتراض|مقترح))[^()\\n]*\\)$/.test(t) ? t.slice(1, -1).trim() : t;\n};\n// The editor numbers list items itself, so list values are plain lines.\nconst listCodes = new Set(input.listFieldCodes || []);\nconst listLines = v => v.split('\\n').map(l => l.replace(/^\\s*(?:\\d+\\s*[.)\\-]|[-*•])\\s+/, '').trim()).filter(Boolean).join('\\n');\nconst fields = list(obj && obj.fields)\n    .filter(f => f && fieldCodes.has(up(f.fieldCode)) && typeof f.value === 'string' && tidy(f.value))\n    .map(f => ({\n        fieldCode: up(f.fieldCode),\n        value: listCodes.has(up(f.fieldCode)) ? listLines(tidy(f.value)) : tidy(f.value),\n        confidence: Math.max(0, Math.min(1, Number(f.confidence) || 0))\n    }));\n\nif (!fields.length) {\n    return { success: false, error: 'Section builder returned no usable fields', data: null };\n}\n\nreturn {\n    success: true,\n    data: {\n        fields,\n        openPoints: list(obj.openPoints).map(p => arabicOnly(p).trim()).filter(Boolean).slice(0, 10),\n        summary: typeof obj.summary === 'string' ? arabicOnly(obj.summary).trim() : ''\n    }\n};"
+      },
+      "id": "brs-build-normalize",
+      "name": "Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "brs-build-respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// HTTP Request error items carry the message either as a string or inside an error object.\nconst error = typeof $json.error === 'string' ? $json.error : ($json.error && $json.error.message) || $json.message;\nreturn { success: false, error: error || 'Model call failed', data: null };"
+      },
+      "id": "brs-build-error",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "brs-build-error-respond",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        220
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Call Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Model": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

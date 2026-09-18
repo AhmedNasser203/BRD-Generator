@@ -1,0 +1,193 @@
+{
+  "name": "BRS Document Review",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "document-review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "brs-review-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "document-review-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "const MODEL_SETTINGS = {\"model\":\"qwen-3.5-122b-a10b:2\",\"temperature\":0.1,\"max_tokens\":4000,\"chat_template_kwargs\":{\"enable_thinking\":false},\"response_format\":{\"type\":\"json_object\"}};\n\nconst body = $json.body || $json;\nconst sections = Array.isArray(body.sections) ? body.sections : [];\nconst clip = (value, limit) => {\n    const text = String(value ?? '');\n    return text.length > limit ? text.slice(0, limit) + '…' : text;\n};\n\n// Keep the whole document within the context budget: long fields are clipped, empty ones skipped.\nlet budget = 60000;\nconst documentText = sections.map(s => {\n    const fields = (Array.isArray(s.fields) ? s.fields : [])\n        .filter(f => String(f.value || '').trim())\n        .map(f => {\n            const value = clip(f.value, Math.max(300, Math.min(4000, budget)));\n            budget -= value.length;\n            return `### ${f.displayName}\\n${value}`;\n        });\n    return fields.length ? `## ${s.sectionName}\\n${fields.join('\\n\\n')}` : '';\n}).filter(Boolean).join('\\n\\n');\n\nconst systemPrompt = `You are «مراجع جودة وثائق متطلبات الأعمال», a senior reviewer of Arabic Business Requirements Specifications for Saudi government entities.\n\nTASK: review the document below and score its quality. Judge only what is written; never invent requirements.\n\nSCORES (integers 0-100):\n- completenessScore: required BRS content is present (business need, scope, objectives, roles, rules, messages) without empty or placeholder parts.\n- consistencyScore: no contradictions between sections (roles, rules, messages, terms).\n- clarityScore: clear, specific, testable wording in formal Arabic.\n- bestPracticeScore: follows BRS good practice (measurable statements, no vague words, codes used consistently).\n- overallScore: weighted judgement of the four scores.\n\nLISTS (Arabic text, at most 8 items each, empty arrays when nothing applies):\n- contradictions: {\"conflictingField\": \"field or section name\", \"description\": \"the contradiction\", \"severity\": \"low|medium|high\"}\n- gaps: {\"section\": \"section name\", \"description\": \"what is missing\", \"suggestedContent\": \"short suggestion, marked (مقترح)\"}\n- recommendations: {\"category\": \"completeness|consistency|clarity|bestPractice\", \"description\": \"the recommendation\", \"targetField\": \"field name or empty\", \"priority\": \"low|medium|high\"}\n\nOUTPUT: return ONLY one JSON object — no markdown fences, no text before or after:\n{\"overallScore\": 0, \"completenessScore\": 0, \"consistencyScore\": 0, \"clarityScore\": 0, \"bestPracticeScore\": 0, \"contradictions\": [], \"gaps\": [], \"recommendations\": []}`;\n\nconst userPrompt = ['DOCUMENT:', documentText || '(empty document)', '', '/no_think'].join('\\n');\n// MODEL_SETTINGS (model, max_tokens, reasoning switch) is prepended to this node by the workflow generator.\nconst settings = typeof MODEL_SETTINGS === 'undefined' ? {} : MODEL_SETTINGS;\n\nreturn {\n    systemPrompt,\n    userPrompt,\n    requestBody: Object.assign({}, settings, {\n        messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }]\n    })\n};"
+      },
+      "id": "brs-review-prompt",
+      "name": "Build Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://aigw.cst.gov.sa/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "id": "brs-review-model",
+      "name": "Call Model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "cstAiGateway0001",
+          "name": "CST AI Gateway"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Response shape is flat: N8nService.ParseQualityScoreResponse reads the scores from the root object.\nconst choice = Array.isArray($json.choices) && $json.choices[0] ? $json.choices[0] : null;\nconst raw = (choice && choice.message && choice.message.content) ?? $json.output ?? $json.text ?? '';\nconst text = String(raw).replace(/<think>[\\s\\S]*?<\\/think>/gi, '').replace(/```json/gi, '').replace(/```/g, '').trim();\nlet obj = null;\ntry {\n    obj = JSON.parse(text);\n} catch (e) {\n    const start = text.indexOf('{');\n    const end = text.lastIndexOf('}');\n    if (start >= 0 && end > start) {\n        try { obj = JSON.parse(text.slice(start, end + 1)); } catch (e2) { obj = null; }\n    }\n}\nif (!obj || typeof obj !== 'object') {\n    return { success: false, error: 'Review model returned no usable JSON', data: null };\n}\n\nconst score = v => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));\nconst list = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object').slice(0, 8);\nconst str = v => String(v ?? '').trim();\nconst level = v => (['low', 'medium', 'high'].includes(str(v)) ? str(v) : 'medium');\n\nreturn {\n    success: true,\n    overallScore: score(obj.overallScore),\n    completenessScore: score(obj.completenessScore),\n    consistencyScore: score(obj.consistencyScore),\n    clarityScore: score(obj.clarityScore),\n    bestPracticeScore: score(obj.bestPracticeScore),\n    contradictions: list(obj.contradictions).map(c => ({ conflictingField: str(c.conflictingField), description: str(c.description), severity: level(c.severity) })),\n    gaps: list(obj.gaps).map(g => ({ section: str(g.section), description: str(g.description), suggestedContent: str(g.suggestedContent) })),\n    recommendations: list(obj.recommendations).map(r => ({ category: str(r.category), description: str(r.description), targetField: str(r.targetField), priority: level(r.priority) }))\n};"
+      },
+      "id": "brs-review-normalize",
+      "name": "Normalize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "brs-review-respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// HTTP Request error items carry the message either as a string or inside an error object.\nconst error = typeof $json.error === 'string' ? $json.error : ($json.error && $json.error.message) || $json.message;\nreturn { success: false, error: error || 'Model call failed', data: null };"
+      },
+      "id": "brs-review-error",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "brs-review-error-respond",
+      "name": "Error Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [
+        960,
+        220
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Build Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Prompt": {
+      "main": [
+        [
+          {
+            "node": "Call Model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call Model": {
+      "main": [
+        [
+          {
+            "node": "Normalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Error Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

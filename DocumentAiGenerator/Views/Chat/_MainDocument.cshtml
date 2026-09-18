@@ -54,10 +54,13 @@
         flex-direction: column;
         gap: 0;
         padding: 10px 12px;
-        border-radius: 8px;
+        /* Square, with a 3px inline-start spine that carries the section's status. Rounded
+           cards made six sibling rows read as six separate objects. */
+        border-radius: 0;
         cursor: pointer;
-        transition: background 0.15s, box-shadow 0.15s;
+        transition: background 0.15s, border-color 0.15s;
         border: 1px solid transparent;
+        border-inline-start-width: 3px;
         position: relative;
     }
 
@@ -663,10 +666,10 @@
         letter-spacing: 0.03em;
     }
 
-    .wc-status-0 { background: rgba(100,116,139,0.15); color: #94a3b8; }
-    .wc-status-1 { background: rgba(59,130,246,0.15);  color: #60a5fa; }
-    .wc-status-2 { background: rgba(79,70,229,0.15);  color: #818cf8; }
-    .wc-status-3 { background: rgba(139,92,246,0.15);  color: #a78bfa; }
+    .wc-status-0 { background: rgba(106,113,128,0.14); color: #6a7180; }
+    .wc-status-1 { background: rgba(138,90,0,0.12);    color: #8a5a00; }
+    .wc-status-2 { background: rgba(15,111,108,0.12);  color: #0f6f6c; }
+    .wc-status-3 { background: rgba(22,32,74,0.10);    color: #16204a; }
 
     .wc-card-title {
         font-size: 0.875rem;
@@ -1255,12 +1258,12 @@
     }
     .dynamic-card-remove:hover { color: var(--error-color) !important; background: var(--error-bg) !important; }
 
-    /* ── Section rail active state – use brand green ────────────────── */
-    .section-item.active { background: rgba(79,70,229,0.08) !important; border-color: var(--primary-color, #4f46e5) !important; }
-    .section-item.active .section-item-label { color: var(--primary-color, #4f46e5) !important; }
-    .section-status-icon.complete { background: rgba(79,70,229,0.15) !important; color: var(--primary-color, #4f46e5) !important; }
-    .section-status-icon.in_progress { background: rgba(59,130,246,0.15) !important; color: #3b82f6 !important; }
-    .wizard-progress-bar-fill { background: var(--primary-color, #4f46e5) !important; }
+    /* ── Section rail: status is carried by the inline-start spine ──────────── */
+    .section-item.active { background: var(--brs-surface, #fff) !important; border-color: var(--brs-rule, #d9d5cc) !important; border-inline-start-color: var(--brs-accent, #0f6f6c) !important; }
+    .section-item.active .section-item-label { color: var(--brs-ink, #16204a) !important; font-weight: 600; }
+    .section-status-icon.complete { background: rgba(22,32,74,0.10) !important; color: var(--brs-ink, #16204a) !important; }
+    .section-status-icon.in_progress { background: rgba(15,111,108,0.12) !important; color: var(--brs-accent, #0f6f6c) !important; }
+    .wizard-progress-bar-fill { background: var(--brs-accent, #0f6f6c) !important; }
 
 </style>
 
@@ -1335,6 +1338,26 @@
             </p>
         </div>
 
+        @* 006: how the document is created — conversation with the BA expert, or the manual wizard *@
+        <div class="nd-form-group">
+            <span class="nd-form-label" id="ndCreationModeLabel">طريقة الإنشاء</span>
+            <div class="nd-mode-options" role="radiogroup" aria-labelledby="ndCreationModeLabel">
+                <input type="radio" class="btn-check" name="ndCreationMode" id="ndModeConversation" value="conversation" checked>
+                <label class="nd-mode-card" for="ndModeConversation">
+                    <i class="fas fa-comments" aria-hidden="true"></i>
+                    <span class="nd-mode-title">محادثة مع خبير التحليل <span class="badge rounded-pill text-bg-primary">موصى به</span></span>
+                    <span class="nd-mode-desc">يحاورك الخبير عن المشروع قسماً بقسم، ثم يبني كل قسم لتراجعه وتعدّله.</span>
+                </label>
+
+                <input type="radio" class="btn-check" name="ndCreationMode" id="ndModeWizard" value="wizard">
+                <label class="nd-mode-card" for="ndModeWizard">
+                    <i class="fas fa-edit" aria-hidden="true"></i>
+                    <span class="nd-mode-title">تعبئة الأقسام يدوياً</span>
+                    <span class="nd-mode-desc">تكتب محتوى كل قسم بنفسك، مع تحسين كل حقل بالذكاء الاصطناعي.</span>
+                </label>
+            </div>
+        </div>
+
         <div class="nd-actions">
             <button class="btn btn-primary btn-lg" id="ndStartBtn" style="padding-inline: 32px;">
                 <i class="fas fa-magic" style="margin-inline-end: 8px;"></i>ابدأ الإنشاء
@@ -1342,6 +1365,9 @@
             <button class="btn btn-outline-secondary btn-lg" id="ndCancelBtn">إلغاء</button>
         </div>
     </div>
+
+    @* ── Conversational builder (006) — gathering chat with the BA expert ───── *@
+    @await Html.PartialAsync("Partials/_GatheringChat")
 
     @* ── Wizard Container — shown while building a document ─────────────────── *@
     <div id="wizardContainer" style="display: none;">
@@ -1414,6 +1440,12 @@
                         <span class="preview-badge" id="previewBadge"></span>
                     </button>
                 </li>
+                @* 006: section-specific chat with the BA expert *@
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="tabBtnSectionChat" data-bs-toggle="tab" data-bs-target="#sectionChatTabPanel" type="button" role="tab">
+                        <i class="fas fa-comments me-1"></i>المحادثة
+                    </button>
+                </li>
                 <li class="nav-item ms-auto">
                     <button class="nav-link text-primary fw-bold" id="generateBtn" onclick="documentApp.generateDocument()" title="تنزيل الوثيقة بصيغة Word">
                         <i class="fas fa-file-word me-1"></i>تنزيل Word
@@ -1431,6 +1463,9 @@
                 @await Html.PartialAsync("Partials/_ProcessEditor")
                 @* Use Case Editor — sibling of inputTabPanel, shown for USE_CASES section *@
                 @await Html.PartialAsync("Partials/_UseCaseEditor")
+
+                @* 006: Section Chat Tab Panel *@
+                @await Html.PartialAsync("Partials/_SectionChatPanel")
 
                 @* Preview Tab Panel *@
                 <div class="tab-pane fade" id="previewTabPanel" role="tabpanel">

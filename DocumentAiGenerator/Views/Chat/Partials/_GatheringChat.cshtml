@@ -1,0 +1,51 @@
+@* Conversational BRS builder (006): gathering chat with the BA expert. Sections open in the wizard once built. *@
+<div id="gatheringContainer" style="display: none;" dir="rtl">
+
+    <aside class="gc-rail" aria-label="أقسام الوثيقة">
+        <div class="gc-rail-header">
+            <div class="gc-project" id="gcProjectName"></div>
+            <div class="gc-progress" aria-hidden="true"><div class="gc-progress-fill" id="gcProgressFill"></div></div>
+            <div class="gc-progress-label" id="gcProgressLabel"></div>
+        </div>
+        <ol class="gc-section-list" id="gcSectionList"></ol>
+    </aside>
+
+    <section class="gc-main" aria-label="المحادثة مع خبير تحليل الأعمال">
+        <header class="gc-header">
+            <div class="gc-title">
+                <span class="gc-avatar" aria-hidden="true"><i class="fas fa-user-tie"></i></span>
+                <div>
+                    <div class="gc-title-text">خبير تحليل الأعمال</div>
+                    <div class="gc-subtitle">نجمع المتطلبات معاً قسماً بقسم</div>
+                </div>
+            </div>
+            <div class="gc-header-actions">
+                <button type="button" class="btn btn-outline-secondary btn-sm" id="gcShowSectionsBtn">
+                    <i class="fas fa-list-check me-1" aria-hidden="true"></i>عرض الأقسام
+                </button>
+                <button type="button" class="btn btn-primary btn-sm" id="gcGenerateBtn" disabled
+                        title="يتاح بعد بناء جميع الأقسام">
+                    <i class="fas fa-file-word me-1" aria-hidden="true"></i>توليد الوثيقة
+                </button>
+            </div>
+        </header>
+
+        <div class="gc-messages" id="gcMessages" role="log" aria-live="polite"></div>
+
+        <div class="gc-typing" id="gcTyping" hidden>
+            <span class="gc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span>يفكّر المحلل…</span>
+        </div>
+
+        <div class="gc-quick-replies" id="gcQuickReplies"></div>
+
+        <form class="gc-composer" id="gcComposer" autocomplete="off">
+            <textarea id="gcInput" class="form-control" rows="1" dir="auto"
+                      placeholder="اكتب ردك هنا… (Enter للإرسال، Shift+Enter لسطر جديد)"
+                      aria-label="رسالتك إلى خبير التحليل"></textarea>
+            <button type="submit" class="btn btn-primary" id="gcSendBtn" aria-label="إرسال">
+                <i class="fas fa-paper-plane" aria-hidden="true"></i>
+            </button>
+        </form>
+    </section>
+</div>

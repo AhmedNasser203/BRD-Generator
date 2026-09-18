@@ -192,6 +192,7 @@ public class WizardStateService
         if (section != null)
         {
             section.Status = status;
+            await ApplyFieldCountsAsync(sessionId, section);
             await PersistStateAsync(sessionId, state);
         }
     }
@@ -217,13 +218,31 @@ public class WizardStateService
         var state = await GetWizardStateAsync(sessionId);
         if (state == null) return null;
 
-        var section = state.Sections.FirstOrDefault(s => s.SectionId == sectionId);
-        if (section != null)
-            section.Status = "complete";
+        var index = state.Sections.FindIndex(s => s.SectionId == sectionId);
+        if (index >= 0)
+        {
+            state.Sections[index].Status = "complete";
+            await ApplyFieldCountsAsync(sessionId, state.Sections[index]);
+        }
 
-        state.CurrentSectionIndex = Math.Clamp(state.CurrentSectionIndex + 1, 0, state.Sections.Count);
+        // Advance from the saved section, not from the stored index: sections are often opened out of order
+        // (chat hand-off, rail, previous button), and a stale index re-opened the section that was just saved.
+        state.CurrentSectionIndex = Math.Clamp((index >= 0 ? index : state.CurrentSectionIndex) + 1, 0, state.Sections.Count);
         await PersistStateAsync(sessionId, state);
         return state;
+    }
+
+    /// <summary>
+    /// Refresh one section's filled/AI counts from the DB. Only UpdateSectionAiCountsAsync used to set these,
+    /// so the rail kept reporting 0/15 for a document whose sections the agent had already filled.
+    /// </summary>
+    private async Task ApplyFieldCountsAsync(string sessionId, WizardSectionDto section)
+    {
+        var fields = (await _generatedDocumentRepository.GetFieldsBySectionAsync(sessionId, section.SectionId)).ToList();
+        if (fields.Count == 0) return;
+
+        section.CompletedFieldCount = fields.Count(f => !string.IsNullOrWhiteSpace(f.AiEnhancedValue ?? f.FieldValue));
+        section.AiProcessedFieldCount = fields.Count(f => f.AiProcessingStatus == 2 || f.AiProcessingStatus == 3);
     }
 
     /// <summary>

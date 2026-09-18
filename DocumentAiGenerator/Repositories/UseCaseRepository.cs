@@ -230,7 +230,7 @@ public class UseCaseRepository
             foreach (var rule in rules)
             {
                 var code = string.IsNullOrWhiteSpace(rule.RuleCode)
-                    ? $"BR-{(++sortOrder):D3}"
+                    ? $"BR-{(sortOrder + 1):D3}"
                     : rule.RuleCode;
 
                 await connection.ExecuteAsync(@"
